@@ -1036,118 +1036,140 @@ bool Transfer::listDirectory(const std::string& rawPath, bool showHidden, Browse
         return false;
     };
 
-    SessionUserImpersonation impersonate(/*requireInService=*/true);
-    if (!impersonate.ok) {
-        return fail(403, impersonate.error.empty() ? "Active user session unavailable." : impersonate.error.c_str());
-    }
-
-    out = {};
-    std::wstring homeDir;
-    auto addKnownRoot = [&](REFKNOWNFOLDERID id, const char* label, const char* kind, bool saveHome = false) {
+    // Resolve known folders BEFORE SessionUserImpersonation: in --service mode
+    // knownFolder() calls WTSQueryUserToken(), which requires LocalSystem (SE_TCB_NAME)
+    // and fails if the thread is already impersonating the logged-on user.
+    struct KnownRootCandidate {
+        const char* label;
+        const char* kind;
+        bool isHome;
+        std::wstring path;
+    };
+    std::vector<KnownRootCandidate> knownCandidates;
+    knownCandidates.reserve(4);
+    auto resolveKnownRoot = [&](REFKNOWNFOLDERID id, const char* label, const char* kind, bool isHome = false) {
         std::wstring p;
-        if (knownFolder(id, p) && fs::isDirectory(p)) {
-            if (saveHome) homeDir = p;
-            out.roots.push_back(BrowseRoot{label, wideToUtf8(p), kind});
+        if (knownFolder(id, p)) {
+            knownCandidates.push_back(KnownRootCandidate{label, kind, isHome, std::move(p)});
         }
     };
-    addKnownRoot(FOLDERID_Profile, "Home", "home", /*saveHome=*/true);
-    addKnownRoot(FOLDERID_Desktop, "Desktop", "desktop");
-    addKnownRoot(FOLDERID_Downloads, "Downloads", "downloads");
-    addKnownRoot(FOLDERID_Documents, "Documents", "documents");
+    resolveKnownRoot(FOLDERID_Profile, "Home", "home", /*isHome=*/true);
+    resolveKnownRoot(FOLDERID_Desktop, "Desktop", "desktop");
+    resolveKnownRoot(FOLDERID_Downloads, "Downloads", "downloads");
+    resolveKnownRoot(FOLDERID_Documents, "Documents", "documents");
 
-    wchar_t drivesBuf[512]{};
-    DWORD drivesLen = GetLogicalDriveStringsW(ARRAYSIZE(drivesBuf) - 1, drivesBuf);
-    for (const wchar_t* d = drivesBuf; d && *d && (d - drivesBuf) < static_cast<ptrdiff_t>(drivesLen); d += wcslen(d) + 1) {
-        UINT dtype = GetDriveTypeW(d);
-        if (dtype == DRIVE_FIXED || dtype == DRIVE_REMOVABLE || dtype == DRIVE_REMOTE || dtype == DRIVE_RAMDISK) {
-            std::string dp = wideToUtf8(d);
-            out.roots.push_back(BrowseRoot{dp, dp, "drive"});
+    out = {};
+    {
+        SessionUserImpersonation impersonate(/*requireInService=*/true);
+        if (!impersonate.ok) {
+            return fail(403, impersonate.error.empty() ? "Active user session unavailable." : impersonate.error.c_str());
         }
-    }
 
-    std::wstring targetWide;
-    if (rawPath.empty()) {
-        if (!homeDir.empty()) {
-            targetWide = homeDir;
-        } else if (!out.roots.empty()) {
-            targetWide = utf8ToWide(out.roots[0].path);
-        } else {
-            return fail(404, "No browsable root directories found.");
-        }
-    } else {
-        if (rawPath.size() > 2048) return fail(400, "Path is too long.");
-        for (unsigned char c : rawPath) {
-            if (c < 0x20 || c == 0x7F) return fail(400, "Invalid path.");
-        }
-        targetWide = utf8ToWide(rawPath);
-        if (hasWinParentTraversal(targetWide)) return fail(400, "Invalid path.");
-    }
-
-    if (targetWide.size() == 2 && fs::isDriveLetter(targetWide[0]) && targetWide[1] == L':') {
-        targetWide.push_back(L'\\');
-    }
-    if (!fs::isAbsolute(targetWide)) return fail(400, "Path must be absolute.");
-
-    std::wstring canonical = fs::canonicalPath(targetWide);
-    if (canonical.empty() || !fs::isDirectory(canonical)) {
-        const DWORD lastErr = GetLastError();
-        if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
-        return fail(404, "Directory not found.");
-    }
-
-    std::wstring pattern = fs::join(canonical, L"*");
-    WIN32_FIND_DATAW fd{};
-    HANDLE hFind = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-    if (hFind == INVALID_HANDLE_VALUE) {
-        const DWORD lastErr = GetLastError();
-        if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
-        if (lastErr != ERROR_FILE_NOT_FOUND && lastErr != ERROR_NO_MORE_FILES) {
-            return fail(500, "Could not list directory.");
-        }
-    } else {
-        constexpr size_t kMaxEntries = 5000;
-        do {
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-            if (!showHidden && (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) continue;
-            if (out.entries.size() >= kMaxEntries) {
-                out.truncated = true;
-                break;
+        std::wstring homeDir;
+        for (const auto& cand : knownCandidates) {
+            if (fs::isDirectory(cand.path)) {
+                if (cand.isHome) homeDir = cand.path;
+                out.roots.push_back(BrowseRoot{cand.label, wideToUtf8(cand.path), cand.kind});
             }
-            const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            const uint64_t size = isDir ? 0ULL : ((static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow);
-            const uint64_t ft100ns = (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
-            constexpr uint64_t kEpochDiff100ns = 116444736000000000ULL;
-            const uint64_t modMs = ft100ns > kEpochDiff100ns ? (ft100ns - kEpochDiff100ns) / 10000ULL : 0ULL;
-            std::wstring fullChild = fs::join(canonical, fd.cFileName);
-            out.entries.push_back(BrowseEntry{
-                wideToUtf8(fd.cFileName),
-                wideToUtf8(fullChild),
-                isDir,
-                size,
-                modMs
-            });
-        } while (FindNextFileW(hFind, &fd));
-        FindClose(hFind);
+        }
+
+        wchar_t drivesBuf[512]{};
+        DWORD drivesLen = GetLogicalDriveStringsW(ARRAYSIZE(drivesBuf) - 1, drivesBuf);
+        for (const wchar_t* d = drivesBuf; d && *d && (d - drivesBuf) < static_cast<ptrdiff_t>(drivesLen); d += wcslen(d) + 1) {
+            UINT dtype = GetDriveTypeW(d);
+            if (dtype == DRIVE_FIXED || dtype == DRIVE_REMOVABLE || dtype == DRIVE_REMOTE || dtype == DRIVE_RAMDISK) {
+                std::string dp = wideToUtf8(d);
+                out.roots.push_back(BrowseRoot{dp, dp, "drive"});
+            }
+        }
+
+        std::wstring targetWide;
+        if (rawPath.empty()) {
+            if (!homeDir.empty()) {
+                targetWide = homeDir;
+            } else if (!out.roots.empty()) {
+                targetWide = utf8ToWide(out.roots[0].path);
+            } else {
+                return fail(404, "No browsable root directories found.");
+            }
+        } else {
+            if (rawPath.size() > 2048) return fail(400, "Path is too long.");
+            for (unsigned char c : rawPath) {
+                if (c < 0x20 || c == 0x7F) return fail(400, "Invalid path.");
+            }
+            targetWide = utf8ToWide(rawPath);
+            if (hasWinParentTraversal(targetWide)) return fail(400, "Invalid path.");
+        }
+
+        if (targetWide.size() == 2 && fs::isDriveLetter(targetWide[0]) && targetWide[1] == L':') {
+            targetWide.push_back(L'\\');
+        }
+        if (!fs::isAbsolute(targetWide)) return fail(400, "Path must be absolute.");
+
+        std::wstring canonical = fs::canonicalPath(targetWide);
+        if (canonical.empty() || !fs::isDirectory(canonical)) {
+            const DWORD lastErr = GetLastError();
+            if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+            return fail(404, "Directory not found.");
+        }
+
+        std::wstring pattern = fs::join(canonical, L"*");
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (hFind == INVALID_HANDLE_VALUE) {
+            const DWORD lastErr = GetLastError();
+            if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+            if (lastErr != ERROR_FILE_NOT_FOUND && lastErr != ERROR_NO_MORE_FILES) {
+                return fail(500, "Could not list directory.");
+            }
+        } else {
+            constexpr size_t kMaxEntries = 5000;
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                if (!showHidden && (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) continue;
+                if (out.entries.size() >= kMaxEntries) {
+                    out.truncated = true;
+                    break;
+                }
+                const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                const uint64_t size = isDir ? 0ULL : ((static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow);
+                const uint64_t ft100ns = (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+                constexpr uint64_t kEpochDiff100ns = 116444736000000000ULL;
+                const uint64_t modMs = ft100ns > kEpochDiff100ns ? (ft100ns - kEpochDiff100ns) / 10000ULL : 0ULL;
+                std::wstring fullChild = fs::join(canonical, fd.cFileName);
+                out.entries.push_back(BrowseEntry{
+                    wideToUtf8(fd.cFileName),
+                    wideToUtf8(fullChild),
+                    isDir,
+                    size,
+                    modMs
+                });
+            } while (FindNextFileW(hFind, &fd));
+            FindClose(hFind);
+        }
+
+        std::sort(out.entries.begin(), out.entries.end(), [](const BrowseEntry& a, const BrowseEntry& b) {
+            if (a.isDir != b.isDir) return a.isDir > b.isDir;
+            const size_t n = std::min(a.name.size(), b.name.size());
+            for (size_t i = 0; i < n; ++i) {
+                unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a.name[i])));
+                unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b.name[i])));
+                if (ca != cb) return ca < cb;
+            }
+            return a.name.size() < b.name.size();
+        });
+
+        out.path = wideToUtf8(canonical);
+        if (!fs::isRootPath(canonical)) {
+            std::wstring parentW = fs::parentPath(canonical);
+            if (!parentW.empty() && _wcsicmp(parentW.c_str(), canonical.c_str()) != 0) {
+                out.parent = wideToUtf8(parentW);
+            }
+        }
     }
 
-    std::sort(out.entries.begin(), out.entries.end(), [](const BrowseEntry& a, const BrowseEntry& b) {
-        if (a.isDir != b.isDir) return a.isDir > b.isDir;
-        const size_t n = std::min(a.name.size(), b.name.size());
-        for (size_t i = 0; i < n; ++i) {
-            unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a.name[i])));
-            unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b.name[i])));
-            if (ca != cb) return ca < cb;
-        }
-        return a.name.size() < b.name.size();
-    });
-
-    out.path = wideToUtf8(canonical);
-    if (!fs::isRootPath(canonical)) {
-        std::wstring parentW = fs::parentPath(canonical);
-        if (!parentW.empty() && _wcsicmp(parentW.c_str(), canonical.c_str()) != 0) {
-            out.parent = wideToUtf8(parentW);
-        }
-    }
+    // Call registerProbedFolder() AFTER reverting SessionUserImpersonation above,
+    // because registerProbedFolder() acquires its own SessionUserImpersonation.
     out.writable = registerProbedFolder(out.path);
     return true;
 }
