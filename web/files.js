@@ -62,6 +62,10 @@ const ICON_FILE = ['M4 2.25h5.25L12.5 5.5v8.25a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V
 const ICON_DOWNLOAD = ['M8 2.5v7.5', 'M5 7.5 8 10.5 11 7.5', 'M2.75 13h10.5'];
 const ICON_COPY = ['M5.5 5.5h7v8h-7z', 'M3.5 10.5h-1v-8h7v1'];
 const ICON_STAR = ['M8 1.9l1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3 5 9.17 2 6.25l4.15-.6z'];
+const ICON_HOME = ['M2.5 7.5 8 2.75 13.5 7.5', 'M4 6.75v6a.75.75 0 0 0 .75.75h6.5a.75.75 0 0 0 .75-.75v-6'];
+const ICON_DESKTOP = ['M2.25 3.25h11.5a1 1 0 0 1 1 1v6.25a1 1 0 0 1-1 1H2.25a1 1 0 0 1-1-1V4.25a1 1 0 0 1 1-1z', 'M5.5 13.5h5', 'M8 11.5v2'];
+const ICON_DRIVE = ['M2.5 5.5A1.5 1.5 0 0 1 4 4h8a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 12H4a1.5 1.5 0 0 1-1.5-1.5z', 'M2.5 9.25h11', 'M10.75 10.6h.5'];
+const ICON_TERMINAL = ['M2.25 3.25h11.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H2.25a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1z', 'M4.5 6.25 6.75 8 4.5 9.75', 'M8.25 9.75h3'];
 const BOOKMARKS_STORAGE_KEY = 'tailremote.fileBookmarks';
 
 function splitBreadcrumbs(fullPath, sep) {
@@ -125,6 +129,8 @@ export function installFileBrowser({
 }) {
   const titleEl = modal.querySelector('#filesTitle');
   const rootsEl = modal.querySelector('#filesRoots');
+  const backBtn = modal.querySelector('#filesBack');
+  const forwardBtn = modal.querySelector('#filesForward');
   const upBtn = modal.querySelector('#filesUp');
   const breadcrumbsEl = modal.querySelector('#filesBreadcrumbs');
   const pathForm = modal.querySelector('#filesPathForm');
@@ -143,6 +149,7 @@ export function installFileBrowser({
   const mkdirInput = modal.querySelector('#filesMkdirInput');
   const mkdirCancel = modal.querySelector('#filesMkdirCancel');
   const downloadSelBtn = modal.querySelector('#filesDownloadSelBtn');
+  const downloadSelLabel = modal.querySelector('#filesDownloadSelLabel');
   const filterInput = modal.querySelector('#filesFilterInput');
   const selectAllInput = modal.querySelector('#filesSelectAll');
   const tbodyEl = modal.querySelector('#filesBody');
@@ -172,6 +179,8 @@ export function installFileBrowser({
   let lastListedAt = 0;
   let listSeq = 0;
   let dragDepth = 0;
+  let navHistory = [];
+  let navIndex = -1;
 
   function isOpen() {
     return open;
@@ -202,6 +211,12 @@ export function installFileBrowser({
     };
   }
 
+  function updateNavButtons() {
+    if (backBtn) backBtn.disabled = navIndex <= 0 || loading;
+    if (forwardBtn) forwardBtn.disabled = navIndex < 0 || navIndex >= navHistory.length - 1 || loading;
+    if (upBtn) upBtn.disabled = !parentPath || loading;
+  }
+
   function updateSelectionControls() {
     const visible = visibleEntries();
     const visibleSelectedCount = visible.reduce((n, e) => n + (selected.has(e.path) ? 1 : 0), 0);
@@ -209,7 +224,9 @@ export function installFileBrowser({
     selectAllInput.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < visible.length;
     const totalSel = selected.size;
     downloadSelBtn.disabled = totalSel === 0;
-    downloadSelBtn.textContent = totalSel > 0 ? `Download (${totalSel})` : 'Download selected';
+    const labelText = totalSel > 0 ? `Download (${totalSel})` : 'Download selected';
+    if (downloadSelLabel) downloadSelLabel.textContent = labelText;
+    else downloadSelBtn.textContent = labelText;
   }
 
   function visibleEntries() {
@@ -341,15 +358,27 @@ export function installFileBrowser({
     return bm.path;
   }
 
+  function rootIconFor(kind) {
+    if (kind === 'home') return ICON_HOME;
+    if (kind === 'desktop') return ICON_DESKTOP;
+    if (kind === 'downloads') return ICON_DOWNLOAD;
+    if (kind === 'documents') return ICON_FOLDER;
+    if (kind === 'wsl') return ICON_TERMINAL;
+    return ICON_DRIVE;
+  }
+
   function renderRoots() {
     const frag = document.createDocumentFragment();
     const curKey = normalizePathKey(currentPath);
     for (const r of roots) {
-      const btn = el('button', r.name, 'filesRootPill');
+      const btn = document.createElement('button');
       btn.type = 'button';
+      btn.className = r.kind === 'wsl' ? 'filesRootPill is-wsl' : 'filesRootPill';
       const active = curKey === normalizePathKey(r.path);
       btn.setAttribute('aria-pressed', String(active));
       btn.title = r.path;
+      btn.append(svgIcon(rootIconFor(r.kind), 13));
+      btn.append(el('span', r.name));
       btn.onclick = () => { void loadDirectory(r.path); };
       frag.append(btn);
     }
@@ -412,7 +441,7 @@ export function installFileBrowser({
       frag.append(btn);
     });
     breadcrumbsEl.replaceChildren(frag);
-    upBtn.disabled = !parentPath || loading;
+    updateNavButtons();
     pathInput.value = currentPath;
     dropLabel.textContent = `Drop files or folders to upload to "${leafOf(currentPath, sep)}"`;
     uploadFilesBtn.disabled = !writable || !currentPath;
@@ -433,6 +462,7 @@ export function installFileBrowser({
       tdSel.className = 'filesColCheck';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
+      cb.className = 'filesCheck';
       cb.checked = selected.has(entry.path);
       cb.setAttribute('aria-label', `Select ${entry.name}`);
       cb.onchange = () => {
@@ -529,11 +559,12 @@ export function installFileBrowser({
     }
   }
 
-  async function loadDirectory(targetPath = '') {
+  async function loadDirectory(targetPath = '', { historyMode = 'push' } = {}) {
     const seq = ++listSeq;
     loading = true;
     selected.clear();
     updateSelectionControls();
+    updateNavButtons();
     setStatus('Loading…');
     try {
       const qs = new URLSearchParams();
@@ -550,6 +581,26 @@ export function installFileBrowser({
       entries = Array.isArray(data.entries) ? data.entries : [];
       lastListedAt = Date.now();
       loading = false;
+      if (currentPath) {
+        const curKey = normalizePathKey(currentPath);
+        if (historyMode === 'push') {
+          const prevKey = navIndex >= 0 ? normalizePathKey(navHistory[navIndex]) : '';
+          if (curKey !== prevKey) {
+            navHistory = navHistory.slice(0, navIndex + 1);
+            navHistory.push(currentPath);
+            if (navHistory.length > 64) {
+              navHistory.shift();
+            }
+            navIndex = navHistory.length - 1;
+          }
+        } else if (historyMode === 'replace') {
+          if (navIndex >= 0) navHistory[navIndex] = currentPath;
+          else {
+            navHistory = [currentPath];
+            navIndex = 0;
+          }
+        }
+      }
       pathForm.hidden = true;
       breadcrumbsEl.hidden = false;
       renderRoots();
@@ -559,9 +610,24 @@ export function installFileBrowser({
     } catch (err) {
       if (seq !== listSeq) return false;
       loading = false;
+      updateNavButtons();
       setStatus(err?.message || 'Could not load folder.', true);
       return false;
     }
+  }
+
+  function goBack() {
+    if (navIndex <= 0) return;
+    navIndex -= 1;
+    updateNavButtons();
+    void loadDirectory(navHistory[navIndex], { historyMode: 'none' });
+  }
+
+  function goForward() {
+    if (navIndex < 0 || navIndex >= navHistory.length - 1) return;
+    navIndex += 1;
+    updateNavButtons();
+    void loadDirectory(navHistory[navIndex], { historyMode: 'none' });
   }
 
   async function ensureFreshFolderLease() {
@@ -993,7 +1059,7 @@ export function installFileBrowser({
     if (!currentPath) {
       void loadDirectory('');
     } else {
-      void loadDirectory(currentPath);
+      void loadDirectory(currentPath, { historyMode: 'replace' });
     }
   }
 
@@ -1020,7 +1086,8 @@ export function installFileBrowser({
     if (e.target === modal) closeBrowser();
   });
   window.addEventListener('keydown', (e) => {
-    if (open && e.key === 'Escape') {
+    if (!open) return;
+    if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       if (!mkdirForm.hidden) {
@@ -1031,16 +1098,45 @@ export function installFileBrowser({
       } else {
         closeBrowser();
       }
+      return;
+    }
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) {
+      e.preventDefault();
+      e.stopPropagation();
+      goBack();
+    } else if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) {
+      e.preventDefault();
+      e.stopPropagation();
+      goForward();
+    } else if (e.altKey && e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (parentPath) void loadDirectory(parentPath);
     }
   });
 
+  modal.addEventListener('mouseup', (e) => {
+    if (!open) return;
+    if (e.button === 3) {
+      e.preventDefault();
+      goBack();
+    } else if (e.button === 4) {
+      e.preventDefault();
+      goForward();
+    }
+  });
+
+  if (backBtn) backBtn.onclick = goBack;
+  if (forwardBtn) forwardBtn.onclick = goForward;
   upBtn.onclick = () => {
     if (parentPath) void loadDirectory(parentPath);
   };
-  refreshBtn.onclick = () => { void loadDirectory(currentPath); };
+  refreshBtn.onclick = () => { void loadDirectory(currentPath, { historyMode: 'replace' }); };
   hiddenToggle.onchange = () => {
     showHidden = hiddenToggle.checked;
-    void loadDirectory(currentPath);
+    void loadDirectory(currentPath, { historyMode: 'replace' });
   };
   if (bookmarkBtn) {
     bookmarkBtn.onclick = () => {

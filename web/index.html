@@ -272,45 +272,111 @@
         <div class="filesCard">
           <div class="filesHeader">
             <div class="filesTitleGroup">
-              <svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
-              </svg>
+              <span class="filesTitleBadge" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+                </svg>
+              </span>
               <h2 id="filesTitle">Files</h2>
             </div>
             <div class="filesHeaderActions">
-              <label class="filesHiddenToggle">
-                <input type="checkbox" id="filesShowHidden" />
+              <label class="filesHiddenToggle" title="Show hidden files and folders">
+                <input type="checkbox" id="filesShowHidden" class="filesSwitchInput" />
+                <span class="filesSwitchTrack" aria-hidden="true"><span class="filesSwitchThumb"></span></span>
                 <span>Hidden</span>
               </label>
-              <button type="button" id="filesRefresh" class="filesIconBtn" title="Refresh" aria-label="Refresh">↻</button>
-              <button type="button" id="filesClose" class="filesIconBtn" title="Close" aria-label="Close">×</button>
+              <div class="filesGlassCapsule">
+                <button type="button" id="filesRefresh" class="filesCapBtn" title="Refresh" aria-label="Refresh">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13 8a5 5 0 1 1-1.46-3.54" />
+                    <path d="M13 3.25v2.75h-2.75" />
+                  </svg>
+                </button>
+                <button type="button" id="filesClose" class="filesCapBtn" title="Close (Esc)" aria-label="Close">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
           <div id="filesRoots" class="filesRoots" role="toolbar" aria-label="Quick locations"></div>
           <div class="filesNavRow">
-            <button type="button" id="filesUp" class="filesSmallBtn" title="Up one folder" aria-label="Up one folder">↑</button>
-            <div id="filesBreadcrumbs" class="filesBreadcrumbs" aria-label="Current path"></div>
-            <form id="filesPathForm" class="filesPathForm" hidden>
-              <input id="filesPathInput" type="text" autocomplete="off" spellcheck="false" aria-label="Go to path" />
-              <button type="submit" class="filesSmallBtn">Go</button>
-            </form>
-            <button type="button" id="filesBookmarkBtn" class="filesSmallBtn filesBookmarkToggle" aria-pressed="false" title="Bookmark this folder" aria-label="Bookmark this folder">
-              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3 5 9.17 2 6.25l4.15-.6z" />
-              </svg>
-            </button>
-            <button type="button" id="filesEditPath" class="filesSmallBtn" title="Edit path" aria-label="Edit path">✎</button>
+            <div class="filesGlassCapsule filesNavCapsule" role="group" aria-label="Folder navigation">
+              <button type="button" id="filesBack" class="filesCapBtn" title="Back (Alt+Left)" aria-label="Back" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10 3.5 5.5 8 10 12.5" />
+                </svg>
+              </button>
+              <button type="button" id="filesForward" class="filesCapBtn" title="Forward (Alt+Right)" aria-label="Forward" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </button>
+              <button type="button" id="filesUp" class="filesCapBtn" title="Up one folder (Alt+Up)" aria-label="Up one folder" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 12.5V3.75M4.25 7.25 8 3.5l3.75 3.75" />
+                </svg>
+              </button>
+            </div>
+            <div class="filesBreadcrumbWell">
+              <div id="filesBreadcrumbs" class="filesBreadcrumbs" aria-label="Current path"></div>
+              <form id="filesPathForm" class="filesPathForm" hidden>
+                <input id="filesPathInput" type="text" autocomplete="off" spellcheck="false" aria-label="Go to path" />
+                <button type="submit" class="filesSmallBtn primary">Go</button>
+              </form>
+            </div>
+            <div class="filesGlassCapsule">
+              <button type="button" id="filesBookmarkBtn" class="filesCapBtn filesBookmarkToggle" aria-pressed="false" title="Bookmark this folder" aria-label="Bookmark this folder">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3 5 9.17 2 6.25l4.15-.6z" />
+                </svg>
+              </button>
+              <button type="button" id="filesEditPath" class="filesCapBtn" title="Edit path" aria-label="Edit path">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11.4 2.6a1.5 1.5 0 0 1 2.12 2.12L6 12.24 2.75 13.25l1.01-3.25z" />
+                </svg>
+              </button>
+            </div>
           </div>
           <div class="filesActionBar">
             <div class="filesActionGroup">
-              <button type="button" id="filesUploadBtn" class="filesActionBtn primary">Upload files</button>
-              <button type="button" id="filesUploadFolderBtn" class="filesActionBtn">Upload folder</button>
-              <button type="button" id="filesMkdirBtn" class="filesActionBtn">New folder</button>
-              <button type="button" id="filesDownloadSelBtn" class="filesActionBtn" disabled>Download selected</button>
+              <button type="button" id="filesUploadBtn" class="filesActionBtn primary">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 10.75V3.25M4.75 6.25 8 3l3.25 3.25M2.75 12.75h10.5" />
+                </svg>
+                <span>Upload files</span>
+              </button>
+              <button type="button" id="filesUploadFolderBtn" class="filesActionBtn">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+                  <path d="M8 10.5V7M6.25 8.5 8 6.75 9.75 8.5" />
+                </svg>
+                <span>Upload folder</span>
+              </button>
+              <button type="button" id="filesMkdirBtn" class="filesActionBtn">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+                  <path d="M8 7v3.5M6.25 8.75h3.5" />
+                </svg>
+                <span>New folder</span>
+              </button>
+              <button type="button" id="filesDownloadSelBtn" class="filesActionBtn" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 2.5v7.5M5 7.5 8 10.5 11 7.5M2.75 13h10.5" />
+                </svg>
+                <span id="filesDownloadSelLabel">Download selected</span>
+              </button>
               <input type="file" id="filesUploadInput" multiple hidden />
               <input type="file" id="filesUploadFolderInput" webkitdirectory multiple hidden />
             </div>
-            <input id="filesFilterInput" class="filesFilterInput" type="search" placeholder="Filter in folder…" aria-label="Filter files in folder" />
+            <div class="filesSearchWrap">
+              <svg class="filesSearchIcon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5 13.5 13.5" />
+              </svg>
+              <input id="filesFilterInput" class="filesFilterInput" type="search" placeholder="Filter in folder…" aria-label="Filter files in folder" />
+            </div>
           </div>
           <form id="filesMkdirForm" class="filesMkdirForm" hidden>
             <input id="filesMkdirInput" type="text" placeholder="New folder name…" autocomplete="off" spellcheck="false" required />
@@ -321,7 +387,7 @@
             <table class="filesTable">
               <thead>
                 <tr>
-                  <th class="filesColCheck"><input type="checkbox" id="filesSelectAll" aria-label="Select all" /></th>
+                  <th class="filesColCheck"><input type="checkbox" id="filesSelectAll" class="filesCheck" aria-label="Select all" /></th>
                   <th class="filesColName">Name</th>
                   <th class="filesColSize">Size</th>
                   <th class="filesColMod">Modified</th>

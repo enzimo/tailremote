@@ -22,6 +22,7 @@ Our patchset is intentionally kept minimal so periodic upstream syncs stay clean
    - Supports per-machine saved folder bookmarks (`GET`/`POST`/`DELETE /api/files/bookmarks`, persisted in each host's `settings.json` with `localStorage` fallback) shown as quick-jump star pills right alongside system roots, with 1-click bookmarking from the path bar or any folder row.
    - Enumerates installed Windows WSL distributions (`WSL: <distro>` → `\\wsl.localhost\<distro>\`) in the quick-roots bar (via the impersonated user's `Lxss` registry hive, skipping `docker-desktop*`), enables full read/write browsing, uploads, downloads (impersonated file handle open in service mode), mkdir, and clickable UNC breadcrumbs for `\\wsl.localhost\...` and `\\wsl$\...`.
    - `macos/build.sh` automatically selects `"Enzimo Local Codesign"` when present in the macOS Keychain so rebuilds preserve a stable designated requirement and keep macOS TCC permissions intact.
+   - Glassloom-inspired Liquid Glass File Browser UI (`1150×850` modal — 25% larger — with frosted glass surfaces, specular top rims, shared glass toolbar capsules for Back/Forward/Up navigation with `Alt+Left`/`Alt+Right`/`Alt+Up` and mouse-button history, Liquid Glass `Hidden` toggle switch, custom checkboxes, icon-labeled root/WSL/bookmark pills, and recessed glass breadcrumb & search bars).
 
 ## Periodic Upstream Sync & Audit
 
