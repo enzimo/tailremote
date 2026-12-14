@@ -354,7 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         "com.google.Chrome.beta",
         "com.google.Chrome.canary",
         "com.microsoft.edgemac",
-        "com.brave.Browser"
+        "com.brave.Browser",
+        "net.imput.helium"
     ]
 
     nonisolated static func resolveViewerAppModeTarget(
@@ -369,21 +370,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return (appURL, bundleID)
         }()
 
-        // 1. If the user's default browser is already Google Chrome (any channel), use it.
-        if let defaultTarget, preferredChromeBundleIDs.contains(defaultTarget.bundleID) {
+        // 1. Prefer the user's system default browser when it supports Chromium app mode.
+        if let defaultTarget, chromiumAppModeBundleIDs.contains(defaultTarget.bundleID) {
             return defaultTarget
         }
-        // 2. Otherwise prioritize Google Chrome (stable, then beta/canary) when installed.
+        // 2. Otherwise fall back to Google Chrome (stable, then beta/canary) when installed.
         for candidateID in preferredChromeBundleIDs {
             if let chromeURL = appURLForBundleID(candidateID),
                let resolvedID = bundleIDForAppURL(chromeURL),
                chromiumAppModeBundleIDs.contains(resolvedID) {
                 return (chromeURL, resolvedID)
             }
-        }
-        // 3. Fall back to the system default browser if it is Chromium-based.
-        if let defaultTarget, chromiumAppModeBundleIDs.contains(defaultTarget.bundleID) {
-            return defaultTarget
         }
         return nil
     }

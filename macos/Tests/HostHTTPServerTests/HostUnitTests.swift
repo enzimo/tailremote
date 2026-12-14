@@ -1704,6 +1704,7 @@ final class ViewerBrowserSelectionTests: XCTestCase {
     private let chromeURL = URL(fileURLWithPath: "/Applications/Google Chrome.app")
     private let chromeBetaURL = URL(fileURLWithPath: "/Applications/Google Chrome Beta.app")
     private let edgeURL = URL(fileURLWithPath: "/Applications/Microsoft Edge.app")
+    private let heliumURL = URL(fileURLWithPath: "/Applications/Helium.app")
     private let safariURL = URL(fileURLWithPath: "/Applications/Safari.app")
     private let firefoxURL = URL(fileURLWithPath: "/Applications/Firefox.app")
 
@@ -1712,6 +1713,7 @@ final class ViewerBrowserSelectionTests: XCTestCase {
         case chromeURL: return "com.google.Chrome"
         case chromeBetaURL: return "com.google.Chrome.beta"
         case edgeURL: return "com.microsoft.edgemac"
+        case heliumURL: return "net.imput.helium"
         case safariURL: return "com.apple.Safari"
         case firefoxURL: return "org.mozilla.firefox"
         default: return nil
@@ -1729,15 +1731,26 @@ final class ViewerBrowserSelectionTests: XCTestCase {
         XCTAssertEqual(target?.bundleID, "com.google.Chrome")
     }
 
-    func testPrioritizesChromeOverEdgeDefault() {
+    func testPrefersEdgeDefaultOverChrome() {
         let target = AppDelegate.resolveViewerAppModeTarget(
             for: viewerURL,
             appURLForBundleID: { $0 == "com.google.Chrome" ? self.chromeURL : nil },
             defaultAppURL: { _ in self.edgeURL },
             bundleIDForAppURL: bundleID(for:)
         )
-        XCTAssertEqual(target?.appURL, chromeURL)
-        XCTAssertEqual(target?.bundleID, "com.google.Chrome")
+        XCTAssertEqual(target?.appURL, edgeURL)
+        XCTAssertEqual(target?.bundleID, "com.microsoft.edgemac")
+    }
+
+    func testPrefersHeliumDefaultOverChrome() {
+        let target = AppDelegate.resolveViewerAppModeTarget(
+            for: viewerURL,
+            appURLForBundleID: { $0 == "com.google.Chrome" ? self.chromeURL : nil },
+            defaultAppURL: { _ in self.heliumURL },
+            bundleIDForAppURL: bundleID(for:)
+        )
+        XCTAssertEqual(target?.appURL, heliumURL)
+        XCTAssertEqual(target?.bundleID, "net.imput.helium")
     }
 
     func testKeepsChromeBetaWhenItIsSystemDefault() {
