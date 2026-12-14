@@ -154,8 +154,16 @@ CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
     CheckResult res;
     res.currentVersion = currentVersion();
 
+    // Disabled by default in enzimo/tailremote so builds never fetch unvetted upstream binaries.
+    // Explicit manifestUrlOverride remains functional for local tests.
+    if (manifestUrlOverride.empty()) {
+        res.ok = true;
+        res.updateAvailable = false;
+        return res;
+    }
+
     std::string body, err;
-    const std::wstring url = manifestUrlOverride.empty() ? std::wstring(kManifestUrl) : manifestUrlOverride;
+    const std::wstring url = manifestUrlOverride;
     if (!httpGetToString(url, body, err)) {
         res.error = err;
         return res;

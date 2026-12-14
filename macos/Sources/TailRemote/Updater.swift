@@ -171,82 +171,26 @@ final class AppUpdater {
     }
 
     func startAutomaticChecks() {
-        guard periodicTask == nil else { return }
-        periodicTask = Task { [weak self] in
-            // Delay initial check so startup stays snappy.
-            try? await Task.sleep(for: .seconds(6))
-            while !Task.isCancelled {
-                await self?.checkForUpdates(manual: false)
-                try? await Task.sleep(for: .seconds(24 * 60 * 60))
-            }
-        }
+        // Disabled in enzimo/tailremote fork so builds never pull unvetted upstream binaries.
+        return
     }
 
     func checkIfStale(minInterval: TimeInterval = 30 * 60) {
-        guard Date().timeIntervalSince(lastCheckedAt) >= minInterval else { return }
-        Task { [weak self] in
-            await self?.checkForUpdates(manual: false)
-        }
+        // Disabled in enzimo/tailremote fork.
+        return
     }
 
     @discardableResult
     func checkForUpdates(manual: Bool, showAlerts: Bool = true) async -> String? {
-        switch state {
-        case .downloading, .verifying, .installing:
-            return nil
-        default:
-            break
+        lastAvailableRelease = nil
+        state = .idle
+        if manual && showAlerts {
+            showInfoAlert(
+                title: AppLanguage.t("update.upToDateTitle"),
+                body: "Self-updates from upstream are disabled in this enzimo/tailremote build (v\(currentVersion)). Sync and rebuild from github.com/enzimo/tailremote to update."
+            )
         }
-        lastCheckedAt = Date()
-        if manual {
-            state = .checking
-        }
-
-        do {
-            let manifest = try await fetchManifest()
-            switch state {
-            case .downloading, .verifying, .installing:
-                return nil
-            default:
-                break
-            }
-            guard let release = release(from: manifest) else {
-                lastAvailableRelease = nil
-                state = .idle
-                if manual && showAlerts {
-                    showInfoAlert(
-                        title: AppLanguage.t("update.upToDateTitle"),
-                        body: AppLanguage.t("update.upToDateBody", ["version": currentVersion])
-                    )
-                }
-                return nil
-            }
-
-            let skipped = SettingsStore.loadSkippedUpdateVersion()
-            if !manual && skipped == release.version {
-                state = .idle
-                return nil
-            }
-
-            lastAvailableRelease = release
-            state = .available(release)
-            return nil
-        } catch {
-            if manual {
-                state = .idle
-                if showAlerts {
-                    showErrorAlert(
-                        title: AppLanguage.t("update.checkFailedTitle"),
-                        summary: AppLanguage.t("ai.updateFailed"),
-                        rawError: error.localizedDescription,
-                        context: "App update check"
-                    )
-                }
-            } else {
-                NSLog("TailRemote update check: %@", error.localizedDescription)
-            }
-            return error.localizedDescription
-        }
+        return nil
     }
 
     func dismissForNow() {
@@ -261,33 +205,8 @@ final class AppUpdater {
     }
 
     func retryInstall() {
-        switch state {
-        case .checking, .downloading, .verifying, .installing:
-            return
-        default:
-            break
-        }
-        activeTask?.cancel()
-        lastCheckedAt = Date()
-        state = .checking
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let manifest = try await self.fetchManifest()
-                guard !Task.isCancelled else { return }
-                guard let release = self.release(from: manifest) else {
-                    self.lastAvailableRelease = nil
-                    self.state = .idle
-                    return
-                }
-                self.install(release: release)
-            } catch is CancellationError {
-                return
-            } catch {
-                self.state = .error(error.localizedDescription)
-                NSLog("TailRemote update retry failed: %@", error.localizedDescription)
-            }
-        }
+        lastAvailableRelease = nil
+        state = .idle
     }
 
     @inline(never)
