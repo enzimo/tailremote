@@ -1,0 +1,263 @@
+name: Enzimo Release
+
+on:
+  push:
+    tags:
+      - 'v*-enzimo.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v2.0.0-enzimo.9)'
+        required: true
+      ref:
+        description: 'Git ref or commit SHA to build (defaults to tag)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      numeric_version: ${{ steps.v.outputs.numeric_version }}
+      checkout_ref: ${{ steps.v.outputs.checkout_ref }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+            REF="${{ inputs.ref }}"
+            if [[ -z "$REF" ]]; then
+              REF="$TAG"
+            fi
+          else
+            TAG="${GITHUB_REF_NAME}"
+            REF="${GITHUB_SHA}"
+          fi
+          VERSION="${TAG#v}"
+          NUMERIC="${VERSION%%-*}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "numeric_version=${NUMERIC}" >> "$GITHUB_OUTPUT"
+          echo "checkout_ref=${REF}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: meta
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+
+      - name: Select newest stable Xcode
+        id: xcode
+        run: |
+          BEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1 || true)
+          if [[ -n "$BEST" && -d "$BEST/Contents/Developer" ]]; then
+            sudo xcode-select -s "$BEST/Contents/Developer"
+          fi
+          xcodebuild -version
+          swiftc --version
+          VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set macOS bundle version
+        run: |
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ needs.meta.outputs.numeric_version }}" macos/Packaging/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.numeric_version }}" macos/Packaging/Info.plist
+
+      - name: Cache Mbed TLS (macOS arm64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Install esbuild for AST web minification
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install esbuild
+
+      - name: Build and package macOS arm64
+        run: |
+          ./macos/release.sh
+          mkdir -p release-out
+          NUM="${{ needs.meta.outputs.numeric_version }}"
+          VER="${{ needs.meta.outputs.version }}"
+          cp "macos/dist/TailRemote-${NUM}-arm64.dmg" "release-out/TailRemote-${VER}-macos-arm64.dmg"
+          cp "macos/dist/TailRemote-${NUM}-arm64.zip" "release-out/TailRemote-${VER}-macos-arm64.zip"
+          ls -lh release-out/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-arm64
+          path: release-out/*
+
+  build-windows:
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+
+      - name: Install esbuild for AST web minification
+        shell: pwsh
+        run: |
+          npm install -g esbuild
+          $npmRoot = (npm root -g).Trim()
+          foreach ($cand in @(
+            (Join-Path $npmRoot 'esbuild\node_modules\@esbuild\win32-x64\esbuild.exe'),
+            (Join-Path $npmRoot '@esbuild\win32-x64\esbuild.exe')
+          )) {
+            if (Test-Path -LiteralPath $cand) {
+              "ESBUILD_PATH=$cand" >> $env:GITHUB_ENV
+              break
+            }
+          }
+          esbuild --version
+
+      - name: Build and package Windows x64
+        shell: pwsh
+        env:
+          TAILREMOTE_ALLOW_OVER_500KB: '1'
+        run: |
+          ./windows/release.ps1 -Architecture x64 -Version "${{ needs.meta.outputs.numeric_version }}"
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          $num = "${{ needs.meta.outputs.numeric_version }}"
+          $ver = "${{ needs.meta.outputs.version }}"
+          Copy-Item "dist/TailRemote-$num-windows-x64-setup.exe" "release-out/TailRemote-$ver-windows-x64-setup.exe"
+          Copy-Item "dist/TailRemote-$num-windows-x64.zip" "release-out/TailRemote-$ver-windows-x64.zip"
+          Get-ChildItem release-out
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64
+          path: release-out/*
+
+  build-linux:
+    needs: meta
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire wl-clipboard \
+            curl bzip2 tar zstd python esbuild nodejs
+
+      - name: Cache Mbed TLS (Linux x86_64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-linux-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h') }}
+
+      - name: Build minimal Mbed TLS
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Build Arch package and portable Linux tarball
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          PKGVER="${VERSION//-/_}"
+          useradd -m builder
+          WORK_DIR="/tmp/tailremote-arch-pkg"
+          mkdir -p "$WORK_DIR" release-out
+          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/tailremote.install "$WORK_DIR/"
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
+          chown -R builder:builder "$WORK_DIR"
+          chmod -R a+rX "$PWD"
+          echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
+          su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' makepkg -f --noconfirm"
+          cp "$WORK_DIR"/tailremote-*.pkg.tar.zst release-out/
+
+          # Also create a portable tarball for non-Arch Linux distros
+          STAGE="/tmp/tailremote-linux-portable/tailremote-${VERSION}-linux-x86_64"
+          mkdir -p "$STAGE"
+          cp "$WORK_DIR/pkg/tailremote/usr/bin/tailremote" "$STAGE/"
+          cp -a "$WORK_DIR/pkg/tailremote/usr/share/tailremote/web" "$STAGE/"
+          cp LICENSE "$STAGE/"
+          tar -C /tmp/tailremote-linux-portable -czf "release-out/TailRemote-${VERSION}-linux-x86_64.tar.gz" "tailremote-${VERSION}-linux-x86_64"
+          ls -lh release-out/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-x86_64
+          path: release-out/*
+
+  publish:
+    needs: [meta, build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.checkout_ref }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-arm64
+          path: release-artifacts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64
+          path: release-artifacts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-x86_64
+          path: release-artifacts
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (cd release-artifacts && sha256sum TailRemote-* tailremote-* > SHA256SUMS.txt)
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VER: ${{ needs.meta.outputs.version }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Enzimo TailRemote Release
+
+          Built from source from [`enzimo/tailremote`](https://github.com/enzimo/tailremote) with Enzimo's security and usability patchset:
+
+          - **Default Chromium & Helium browser support** across macOS, Windows, and Linux (prefers system default Chromium browser including Helium before Chrome).
+          - **Zero telemetry / zero upstream phone-home**: automatic self-updater (`updates.tailremote.com`) and upstream driver manifest/mirror lookups disabled across macOS and Windows.
+          - **Remote File Browser & fast bidirectional copy**:
+            - Browse remote directories, quick roots, drives, and **Windows WSL distributions** (`WSL: <distro>` with full read/write upload, download, mkdir, and clickable UNC breadcrumbs).
+            - **Per-machine saved folder bookmarks** persisted in host `settings.json`.
+            - **Cancellable Transfer Queue downloads** with live speed/ETA, instant stream abort + partial file cleanup, click-to-select files, and unthrottled fast transfers (`?fast=1` / `X-Unthrottled: 1`, 256 KiB server buffers, 2 MiB batched disk writes).
+            - **Liquid Glass File Browser UI** (`1150×850`) with Back/Forward/Up history navigation, high-contrast dark mode controls, and custom glass capsules/toggles.
+          - **macOS local signing**: `macos/build.sh` auto-detects `"Enzimo Local Codesign"` when present so rebuilds keep macOS TCC permissions intact.
+
+          Verify downloads against `SHA256SUMS.txt`.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-artifacts/* --clobber
+          else
+            gh release create "$TAG" release-artifacts/* \
+              --title "TailRemote $TAG" \
+              --notes-file release-notes.md \
+              --latest
+          fi

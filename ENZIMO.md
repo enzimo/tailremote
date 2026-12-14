@@ -43,6 +43,14 @@ git merge upstream/main
 git push origin main
 ```
 
+### Automated GitHub Releases (macOS, Windows, Linux)
+
+Pushing any `v*-enzimo.*` tag (or running **Actions → Enzimo Release → Run workflow**) automatically builds and publishes:
+- **macOS (`arm64`)**: `TailRemote-<ver>-macos-arm64.dmg` and `.zip`
+- **Windows (`x64`)**: `TailRemote-<ver>-windows-x64-setup.exe` and portable `.zip`
+- **Linux (`x86_64`)**: Arch/Omarchy `tailremote-*.pkg.tar.zst` and portable `TailRemote-<ver>-linux-x86_64.tar.gz`
+- **`SHA256SUMS.txt`** checksums for all artifacts
+
 ## Building from Source
 
 ### macOS (Apple Silicon)
