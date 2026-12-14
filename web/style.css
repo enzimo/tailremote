@@ -2010,16 +2010,16 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   flex-direction: column;
   width: min(1150px, calc(100vw - 32px));
   height: min(850px, calc(100vh - 36px));
-  background: linear-gradient(180deg, rgba(30, 32, 42, 0.86) 0%, rgba(16, 17, 23, 0.92) 100%);
+  background: linear-gradient(180deg, rgba(28, 31, 41, 0.92) 0%, rgba(16, 18, 25, 0.96) 100%);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(190, 204, 232, 0.28);
   border-radius: 20px;
   box-shadow:
     0 32px 92px rgba(0, 0, 0, 0.72),
     0 8px 28px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   overflow: hidden;
   user-select: none;
   animation: filesCardIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
@@ -2036,8 +2036,8 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   justify-content: space-between;
   gap: 12px;
   padding: 13px 18px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.01) 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.18);
   flex-shrink: 0;
 }
 .filesTitleGroup {
@@ -2054,8 +2054,8 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   height: 30px;
   border-radius: 10px;
   color: #93c5fd;
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.28) 0%, rgba(37, 99, 235, 0.16) 100%);
-  border: 1px solid rgba(96, 165, 250, 0.32);
+  background: rgba(59, 130, 246, 0.22);
+  border: 1px solid rgba(96, 165, 250, 0.46);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 10px rgba(37, 99, 235, 0.2);
   flex-shrink: 0;
 }
@@ -2079,9 +2079,12 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
-  font-weight: 530;
-  color: rgba(244, 244, 245, 0.78);
+  font-weight: 540;
+  color: #d4d8e4;
   cursor: pointer;
+}
+.filesHiddenToggle:hover {
+  color: #ffffff;
 }
 .filesSwitchInput {
   position: absolute;
@@ -2094,29 +2097,33 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 34px;
-  height: 20px;
+  width: 38px;
+  height: 22px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.38);
+  background: #2b3142;
+  border: 1.5px solid #6b7694;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
+.filesHiddenToggle:hover .filesSwitchTrack {
+  border-color: #94a3c4;
+}
 .filesSwitchThumb {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   margin-left: 2px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #ffffff 0%, #dbe2ee 100%);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  background: #dce3f2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
 }
 .filesSwitchInput:checked + .filesSwitchTrack {
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.85) 0%, rgba(37, 99, 235, 0.92) 100%);
-  border-color: rgba(147, 197, 253, 0.55);
+  background: #2563eb;
+  border-color: #93c5fd;
 }
 .filesSwitchInput:checked + .filesSwitchTrack .filesSwitchThumb {
-  transform: translateX(14px);
+  background: #ffffff;
+  transform: translateX(16px);
 }
 .filesSwitchInput:focus-visible + .filesSwitchTrack {
   outline: 2px solid var(--accent);
@@ -2127,9 +2134,9 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   align-items: center;
   border-radius: 999px;
   padding: 2px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.22);
+  background: rgba(38, 43, 58, 0.8);
+  border: 1px solid rgba(186, 200, 230, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.28);
   flex-shrink: 0;
 }
 .filesCapBtn {
@@ -2143,7 +2150,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: rgba(244, 244, 245, 0.88);
+  color: #e6ebf5;
   transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
 }
 .filesCapBtn + .filesCapBtn::before {
@@ -2153,26 +2160,26 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   top: 6px;
   bottom: 6px;
   width: 1px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(186, 200, 230, 0.26);
   pointer-events: none;
 }
 .filesCapBtn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
 .filesCapBtn:active:not(:disabled) {
   transform: scale(0.93);
 }
 .filesCapBtn:disabled {
-  opacity: 0.34;
+  opacity: 0.42;
 }
 .filesSmallBtn,
 .filesActionBtn,
 .filesRowBtn {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.035) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1px 4px rgba(0, 0, 0, 0.2);
-  color: rgba(244, 244, 245, 0.94);
+  border: 1px solid rgba(186, 200, 230, 0.32);
+  background: rgba(40, 46, 62, 0.82);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 4px rgba(0, 0, 0, 0.25);
+  color: #eef1f8;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 540;
@@ -2183,8 +2190,8 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 .filesSmallBtn:hover:not(:disabled),
 .filesActionBtn:hover:not(:disabled),
 .filesRowBtn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.24);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.065) 100%);
+  border-color: rgba(210, 224, 250, 0.56);
+  background: rgba(56, 64, 86, 0.9);
   color: #ffffff;
 }
 .filesSmallBtn:active:not(:disabled),
@@ -2202,14 +2209,14 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 .filesActionBtn.primary,
 .filesSmallBtn.primary {
   background: linear-gradient(180deg, #4b8ff7 0%, #2563eb 100%);
-  border-color: rgba(147, 197, 253, 0.45);
+  border-color: rgba(147, 197, 253, 0.62);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 3px 12px rgba(37, 99, 235, 0.36);
   color: #ffffff;
 }
 .filesActionBtn.primary:hover:not(:disabled),
 .filesSmallBtn.primary:hover:not(:disabled) {
   background: linear-gradient(180deg, #609df9 0%, #2b6ef5 100%);
-  border-color: rgba(191, 219, 254, 0.65);
+  border-color: rgba(191, 219, 254, 0.78);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 4px 16px rgba(37, 99, 235, 0.46);
 }
 .filesRoots {
@@ -2217,8 +2224,8 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   align-items: center;
   gap: 6px;
   padding: 9px 18px;
-  background: rgba(255, 255, 255, 0.015);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.16);
   overflow-x: auto;
   flex-shrink: 0;
 }
@@ -2228,7 +2235,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 }
 .filesRoots::-webkit-scrollbar-thumb,
 .filesBreadcrumbs::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(186, 200, 230, 0.28);
   border-radius: 999px;
 }
 .filesRootPill {
@@ -2240,41 +2247,41 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   font-weight: 540;
   border-radius: 999px;
   white-space: nowrap;
-  color: rgba(244, 244, 245, 0.88);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  color: #e6ebf5;
+  background: rgba(38, 44, 60, 0.76);
+  border: 1px solid rgba(186, 200, 230, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 .filesRootPill svg {
-  opacity: 0.82;
+  opacity: 0.88;
   flex-shrink: 0;
 }
 .filesRootPill:hover {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.06) 100%);
-  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(54, 62, 84, 0.88);
+  border-color: rgba(210, 224, 250, 0.52);
   color: #ffffff;
 }
 .filesRootPill.is-wsl {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.16) 0%, rgba(6, 182, 212, 0.08) 100%);
-  border-color: rgba(52, 211, 153, 0.3);
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.48);
   color: #a7f3d0;
 }
 .filesRootPill.is-wsl:hover {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.24) 0%, rgba(6, 182, 212, 0.14) 100%);
-  border-color: rgba(52, 211, 153, 0.5);
-  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.26);
+  border-color: rgba(110, 231, 183, 0.7);
+  color: #ecfdf5;
 }
 .filesRootPill[aria-pressed='true'] {
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.34) 0%, rgba(37, 99, 235, 0.22) 100%);
-  border-color: rgba(96, 165, 250, 0.62);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(59, 130, 246, 0.22);
+  background: rgba(37, 99, 235, 0.34);
+  border-color: rgba(96, 165, 250, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(59, 130, 246, 0.24);
   color: #dbeafe;
 }
 .filesRootsDivider {
   width: 1px;
   height: 18px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(186, 200, 230, 0.26);
   flex-shrink: 0;
   margin: 0 3px;
 }
@@ -2282,20 +2289,20 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(251, 191, 36, 0.14) 0%, rgba(245, 158, 11, 0.07) 100%);
-  border: 1px solid rgba(251, 191, 36, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.46);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   flex-shrink: 0;
   overflow: hidden;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .filesBookmarkChip:hover {
-  border-color: rgba(251, 191, 36, 0.52);
+  border-color: rgba(251, 191, 36, 0.7);
 }
 .filesBookmarkChip[data-active='true'] {
-  background: linear-gradient(180deg, rgba(59, 130, 246, 0.34) 0%, rgba(37, 99, 235, 0.22) 100%);
-  border-color: rgba(96, 165, 250, 0.62);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(59, 130, 246, 0.2);
+  background: rgba(37, 99, 235, 0.34);
+  border-color: rgba(96, 165, 250, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(59, 130, 246, 0.22);
 }
 .filesBookmarkGo {
   display: inline-flex;
@@ -2319,7 +2326,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   flex-shrink: 0;
 }
 .filesBookmarkGo:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.08);
 }
 .filesBookmarkRemove {
   display: inline-flex;
@@ -2327,7 +2334,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   justify-content: center;
   border: 0;
   background: transparent;
-  color: rgba(244, 244, 245, 0.52);
+  color: rgba(244, 244, 245, 0.68);
   font-size: 13px;
   line-height: 1;
   padding: 5px 8px 5px 4px;
@@ -2335,16 +2342,16 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 }
 .filesBookmarkRemove:hover {
   color: #fca5a5;
-  background: rgba(239, 68, 68, 0.22);
+  background: rgba(239, 68, 68, 0.24);
 }
 .filesBookmarkToggle[aria-pressed='true'] {
   color: #fbbf24;
-  background: rgba(251, 191, 36, 0.14);
+  background: rgba(251, 191, 36, 0.18);
 }
 .filesRowBtn.is-bookmarked {
   color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.45);
-  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.58);
+  background: rgba(251, 191, 36, 0.16);
 }
 .filesBookmarkToggle[aria-pressed='true'] svg,
 .filesRowBtn.is-bookmarked svg {
@@ -2355,7 +2362,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   align-items: center;
   gap: 10px;
   padding: 9px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.16);
   flex-shrink: 0;
 }
 .filesBreadcrumbWell {
@@ -2366,9 +2373,12 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   min-height: 34px;
   padding: 2px 8px;
   border-radius: 12px;
-  background: rgba(8, 9, 13, 0.54);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(180, 196, 228, 0.3);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.filesBreadcrumbWell:focus-within {
+  border-color: rgba(96, 165, 250, 0.78);
 }
 .filesBreadcrumbs {
   display: flex;
@@ -2386,19 +2396,19 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: rgba(244, 244, 245, 0.64);
+  color: rgba(226, 232, 245, 0.72);
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 .filesCrumb:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
 }
 .filesCrumb.current {
-  color: #f4f4f5;
+  color: #ffffff;
   font-weight: 620;
 }
 .filesCrumbSep {
-  color: rgba(244, 244, 245, 0.28);
+  color: rgba(186, 200, 230, 0.44);
   font-size: 13px;
   padding: 0 1px;
 }
@@ -2426,7 +2436,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   flex-wrap: wrap;
   gap: 10px;
   padding: 10px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.16);
   flex-shrink: 0;
 }
 .filesActionGroup {
@@ -2444,38 +2454,41 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 .filesSearchIcon {
   position: absolute;
   left: 11px;
-  color: rgba(244, 244, 245, 0.45);
+  color: rgba(210, 220, 240, 0.65);
   pointer-events: none;
 }
 .filesFilterInput {
   width: 100%;
-  background: rgba(8, 9, 13, 0.54);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(180, 196, 228, 0.32);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
   border-radius: 999px;
   padding: 6px 12px 6px 31px;
   font-size: 13px;
   color: var(--ink);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
+.filesFilterInput::placeholder {
+  color: rgba(200, 210, 232, 0.55);
+}
 .filesFilterInput:focus {
   outline: none;
-  border-color: rgba(96, 165, 250, 0.65);
-  background: rgba(12, 14, 20, 0.72);
+  border-color: rgba(96, 165, 250, 0.8);
+  background: rgba(14, 17, 25, 0.86);
 }
 .filesMkdirForm {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 9px 18px;
-  background: rgba(59, 130, 246, 0.1);
-  border-bottom: 1px solid rgba(96, 165, 250, 0.22);
+  background: rgba(59, 130, 246, 0.12);
+  border-bottom: 1px solid rgba(96, 165, 250, 0.32);
   flex-shrink: 0;
 }
 .filesMkdirForm input {
   flex: 1;
-  background: rgba(8, 9, 13, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 18, 0.76);
+  border: 1px solid rgba(180, 196, 228, 0.34);
   border-radius: 10px;
   padding: 6px 11px;
   font-size: 13px;
@@ -2491,13 +2504,13 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   height: 10px;
 }
 .filesTableWrap::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(186, 200, 230, 0.28);
   border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 999px;
 }
 .filesTableWrap::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(186, 200, 230, 0.44);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -2514,15 +2527,15 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   top: 0;
   z-index: 1;
   text-align: left;
-  font-weight: 580;
+  font-weight: 600;
   font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: rgba(244, 244, 245, 0.52);
-  background: rgba(21, 23, 30, 0.9);
+  color: rgba(214, 222, 240, 0.68);
+  background: rgba(22, 25, 34, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.2);
   padding: 9px 12px;
 }
 .filesRow {
@@ -2530,41 +2543,42 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 }
 .filesRow td {
   padding: 7px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  border-bottom: 1px solid rgba(180, 196, 228, 0.1);
   vertical-align: middle;
 }
 .filesRow:hover {
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.06);
 }
 .filesRow.is-selected {
-  background: rgba(59, 130, 246, 0.16);
+  background: rgba(59, 130, 246, 0.18);
 }
 .filesRow.is-selected:hover {
-  background: rgba(59, 130, 246, 0.22);
+  background: rgba(59, 130, 246, 0.24);
 }
 .filesCheck {
   appearance: none;
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   margin: 0;
   vertical-align: middle;
   border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid #6b7694;
+  background: rgba(148, 163, 196, 0.14);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   position: relative;
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .filesCheck:hover {
-  border-color: rgba(255, 255, 255, 0.42);
+  border-color: #93c5fd;
+  background: rgba(96, 165, 250, 0.2);
 }
 .filesCheck:checked,
 .filesCheck:indeterminate {
-  background: linear-gradient(180deg, #4b8ff7 0%, #2563eb 100%);
-  border-color: rgba(147, 197, 253, 0.65);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 5px rgba(37, 99, 235, 0.35);
+  background: #2563eb;
+  border-color: #93c5fd;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 5px rgba(37, 99, 235, 0.4);
 }
 .filesCheck:checked::after {
   content: '';
@@ -2606,7 +2620,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   border-radius: 8px;
   text-align: left;
   font-weight: 460;
-  color: rgba(244, 244, 245, 0.92);
+  color: rgba(244, 244, 245, 0.94);
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .filesRow.is-dir .filesNameBtn {
@@ -2617,10 +2631,10 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   color: #60a5fa;
 }
 .filesRow:not(.is-dir) .filesNameBtn svg {
-  color: rgba(244, 244, 245, 0.52);
+  color: rgba(210, 220, 240, 0.65);
 }
 .filesNameBtn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
   color: #ffffff;
 }
 .filesNameBtn svg {
@@ -2634,14 +2648,14 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
 .filesColSize {
   width: 104px;
   white-space: nowrap;
-  color: rgba(244, 244, 245, 0.58);
+  color: rgba(214, 222, 240, 0.72);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .filesColMod {
   width: 176px;
   white-space: nowrap;
-  color: rgba(244, 244, 245, 0.54);
+  color: rgba(214, 222, 240, 0.66);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -2659,12 +2673,12 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   padding: 0;
   margin-left: 4px;
   border-radius: 999px;
-  color: rgba(244, 244, 245, 0.72);
+  color: #dce3f2;
 }
 .filesEmpty {
   padding: 56px 16px;
   text-align: center;
-  color: rgba(244, 244, 245, 0.48);
+  color: rgba(214, 222, 240, 0.62);
   font-size: 14px;
 }
 .filesFooter {
@@ -2673,10 +2687,10 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 18px;
-  background: rgba(12, 13, 18, 0.58);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(12, 14, 20, 0.72);
+  border-top: 1px solid rgba(180, 196, 228, 0.18);
   font-size: 12.5px;
-  color: rgba(244, 244, 245, 0.62);
+  color: rgba(214, 222, 240, 0.76);
   flex-shrink: 0;
 }
 .filesFooterLeft {
