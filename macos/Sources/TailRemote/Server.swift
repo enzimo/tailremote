@@ -448,11 +448,14 @@ actor HostHTTPServer {
                 ])
             }
             let fileHandle = handle!
-            let writeThreshold = 65536
+            let writeThreshold = 262144
+            let unthrottledUpload = request.headers["x-unthrottled"] == "1" || destination == "folder"
             var pending = Data()
             do {
                 while let chunk = try await request.nextBodyChunk() {
-                    try await pacer.pace(bytes: chunk.count)
+                    if !unthrottledUpload {
+                        try await pacer.pace(bytes: chunk.count)
+                    }
                     let batch: Data
                     if pending.isEmpty && chunk.count >= writeThreshold {
                         batch = chunk
@@ -494,9 +497,10 @@ actor HostHTTPServer {
     }
 
     private nonisolated func handleFileDownload(_ request: HTTPRequest) async -> HostResponse {
+        let paced = request.query["fast"] != "1"
         guard let token = request.query["token"], !token.isEmpty,
               let entry = await downloadLookup(token),
-              let body = try? await HTTPFileIO.run({ try HTTPFileBody(url: entry.url) }) else {
+              let body = try? await HTTPFileIO.run({ try HTTPFileBody(url: entry.url, paced: paced) }) else {
             return .error("File is no longer available.", status: 404)
         }
         let encoded = entry.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "download"

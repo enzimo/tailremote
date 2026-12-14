@@ -129,8 +129,13 @@ export function installFileBrowser({
   const tbodyEl = modal.querySelector('#filesBody');
   const emptyEl = modal.querySelector('#filesEmpty');
   const statusEl = modal.querySelector('#filesStatus');
+  const cancelDownloadBtn = modal.querySelector('#filesCancelDownloadBtn');
   const dropOverlay = modal.querySelector('#filesDropOverlay');
   const dropLabel = modal.querySelector('#filesDropLabel');
+
+  const STREAM_TO_DISK_THRESHOLD = 128 * 1024 * 1024;
+  const MAX_BLOB_FALLBACK_BYTES = 512 * 1024 * 1024;
+  const WRITABLE_FLUSH_BYTES = 2 * 1024 * 1024;
 
   let open = false;
   let currentPath = '';
@@ -144,7 +149,6 @@ export function installFileBrowser({
   let showHidden = false;
   let filterText = '';
   let loading = false;
-  let busyDownload = false;
   let lastListedAt = 0;
   let listSeq = 0;
   let dragDepth = 0;
@@ -153,9 +157,29 @@ export function installFileBrowser({
     return open;
   }
 
+  function isAbortError(err) {
+    return Boolean(err && (err.name === 'AbortError' || err.code === 20));
+  }
+
   function setStatus(text, isError = false) {
     statusEl.textContent = text;
     statusEl.classList.toggle('is-error', isError);
+  }
+
+  function updateCancelDownloadButton(activeCount) {
+    if (!cancelDownloadBtn) return;
+    cancelDownloadBtn.hidden = activeCount === 0;
+    cancelDownloadBtn.textContent = activeCount > 1
+      ? `Cancel downloads (${activeCount})`
+      : 'Cancel download';
+  }
+
+  transfer.onActiveDownloadsChange?.(updateCancelDownloadButton);
+  if (cancelDownloadBtn) {
+    cancelDownloadBtn.onclick = () => {
+      transfer.cancelAllDownloads?.();
+      setStatus('Download cancelled.');
+    };
   }
 
   function updateSelectionControls() {
@@ -164,7 +188,7 @@ export function installFileBrowser({
     selectAllInput.checked = visible.length > 0 && visibleSelectedCount === visible.length;
     selectAllInput.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < visible.length;
     const totalSel = selected.size;
-    downloadSelBtn.disabled = totalSel === 0 || busyDownload;
+    downloadSelBtn.disabled = totalSel === 0;
     downloadSelBtn.textContent = totalSel > 0 ? `Download (${totalSel})` : 'Download selected';
   }
 
@@ -247,7 +271,11 @@ export function installFileBrowser({
         if (entry.isDir) {
           void loadDirectory(entry.path);
         } else {
-          void downloadSingleFile(entry);
+          cb.checked = !cb.checked;
+          if (cb.checked) selected.add(entry.path);
+          else selected.delete(entry.path);
+          tr.classList.toggle('is-selected', cb.checked);
+          updateSelectionControls();
         }
       };
       tdName.append(nameBtn);
@@ -297,7 +325,7 @@ export function installFileBrowser({
       : 'This folder is empty.';
     updateSelectionControls();
 
-    if (!busyDownload && !loading) {
+    if (!loading) {
       const parts = [`${list.length} item${list.length === 1 ? '' : 's'}`];
       if (truncated) parts.push('showing first 5,000');
       if (!writable) parts.push('read-only folder');
@@ -348,44 +376,240 @@ export function installFileBrowser({
 
   function triggerBrowserDownload(token, name) {
     const a = document.createElement('a');
-    a.href = '/api/files/download?token=' + encodeURIComponent(token);
+    a.href = '/api/files/download?token=' + encodeURIComponent(token) + '&fast=1';
     a.download = name;
     document.body.append(a);
     a.click();
     a.remove();
   }
 
-  async function downloadSingleFile(entry) {
-    if (busyDownload) return;
-    busyDownload = true;
-    updateSelectionControls();
-    setStatus(`Preparing ${entry.name}…`);
+  function saveBlobAsFile(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  function mergeChunks(chunks, totalLength) {
+    if (chunks.length === 1) return chunks[0];
+    const out = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
+  }
+
+  async function streamResponseToWritable(resp, writableStream, signal, onChunkBytes) {
+    if (!resp.body) {
+      if (signal.aborted) {
+        try { await writableStream.abort(); } catch {}
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      const blob = await resp.blob();
+      if (signal.aborted) {
+        try { await writableStream.abort(); } catch {}
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      onChunkBytes(blob.size);
+      await writableStream.write(blob);
+      await writableStream.close();
+      return;
+    }
+
+    const reader = resp.body.getReader();
+    const pending = [];
+    let pendingBytes = 0;
+
     try {
-      const prep = await api('/api/files/prepare-download', 'POST', { path: entry.path });
-      triggerBrowserDownload(prep.token, prep.name || entry.name);
-      transfer.showToast(`Downloading ${prep.name || entry.name} (${formatBytes(prep.size)})`, 2500);
+      while (true) {
+        if (signal.aborted) {
+          throw new DOMException('Download cancelled', 'AbortError');
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (signal.aborted) {
+          throw new DOMException('Download cancelled', 'AbortError');
+        }
+        if (value && value.byteLength > 0) {
+          onChunkBytes(value.byteLength);
+          pending.push(value);
+          pendingBytes += value.byteLength;
+          if (pendingBytes >= WRITABLE_FLUSH_BYTES) {
+            const batch = mergeChunks(pending, pendingBytes);
+            pending.length = 0;
+            pendingBytes = 0;
+            await writableStream.write(batch);
+          }
+        }
+      }
+      if (signal.aborted) {
+        throw new DOMException('Download cancelled', 'AbortError');
+      }
+      if (pendingBytes > 0) {
+        const batch = mergeChunks(pending, pendingBytes);
+        pending.length = 0;
+        pendingBytes = 0;
+        await writableStream.write(batch);
+      }
+      await writableStream.close();
     } catch (err) {
-      setStatus(err?.message || 'Download failed.', true);
-    } finally {
-      busyDownload = false;
-      updateSelectionControls();
-      renderEntries();
+      pending.length = 0;
+      try { await reader.cancel(); } catch {}
+      try { await writableStream.abort(); } catch {}
+      throw err;
     }
   }
 
-  async function collectRemoteTree(targetEntries) {
+  async function streamResponseToBlob(resp, signal, onChunkBytes) {
+    if (!resp.body) {
+      const blob = await resp.blob();
+      if (signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
+      onChunkBytes(blob.size);
+      return blob;
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    try {
+      while (true) {
+        if (signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          onChunkBytes(value.byteLength);
+        }
+      }
+      if (signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
+      return new Blob(chunks);
+    } catch (err) {
+      chunks.length = 0;
+      try { await reader.cancel(); } catch {}
+      throw err;
+    }
+  }
+
+  async function pickSaveFileHandle(suggestedName) {
+    if (typeof window.showSaveFilePicker !== 'function') return { handle: null, cancelled: false };
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName, startIn: 'downloads' });
+      return { handle, cancelled: false };
+    } catch (err) {
+      if (isAbortError(err)) return { handle: null, cancelled: true };
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName });
+        return { handle, cancelled: false };
+      } catch (err2) {
+        if (isAbortError(err2)) return { handle: null, cancelled: true };
+        return { handle: null, cancelled: false };
+      }
+    }
+  }
+
+  async function pickDirectoryHandle() {
+    if (typeof window.showDirectoryPicker !== 'function') return { handle: null, cancelled: false };
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
+      return { handle, cancelled: false };
+    } catch (err) {
+      if (isAbortError(err)) return { handle: null, cancelled: true };
+      try {
+        const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        return { handle, cancelled: false };
+      } catch (err2) {
+        if (isAbortError(err2)) return { handle: null, cancelled: true };
+        return { handle: null, cancelled: false };
+      }
+    }
+  }
+
+  async function downloadSingleFile(entry) {
+    let fileHandle = null;
+    if ((entry.size || 0) > STREAM_TO_DISK_THRESHOLD && typeof window.showSaveFilePicker === 'function') {
+      const picked = await pickSaveFileHandle(entry.name);
+      if (picked.cancelled) {
+        setStatus('Download cancelled.');
+        return;
+      }
+      fileHandle = picked.handle;
+    }
+
+    const controller = new AbortController();
+    const dlJob = transfer.createDownloadJob({
+      title: entry.name,
+      totalBytes: entry.size || 0,
+      totalFiles: 1,
+      statusText: 'Preparing…',
+      onCancel: () => controller.abort(),
+    });
+
+    try {
+      const prep = await api('/api/files/prepare-download', 'POST', { path: entry.path }, { signal: controller.signal });
+      const fileName = prep.name || entry.name;
+      const totalSize = Number(prep.size) || entry.size || 0;
+      dlJob.setTotals(totalSize, 1);
+
+      if (!fileHandle && totalSize > MAX_BLOB_FALLBACK_BYTES) {
+        triggerBrowserDownload(prep.token, fileName);
+        dlJob.finish('Started in browser');
+        transfer.showToast(`Downloading ${fileName} (${formatBytes(totalSize)})`, 2500);
+        return;
+      }
+
+      const resp = await fetch('/api/files/download?token=' + encodeURIComponent(prep.token) + '&fast=1', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!resp.ok) throw new Error(`Failed to download ${fileName} (HTTP ${resp.status})`);
+
+      let loaded = 0;
+      const onBytes = (delta) => {
+        loaded += delta;
+        dlJob.setProgress(loaded, 0, fileName);
+      };
+
+      if (fileHandle) {
+        const writableStream = await fileHandle.createWritable();
+        await streamResponseToWritable(resp, writableStream, controller.signal, onBytes);
+        dlJob.finish('Saved');
+      } else {
+        const blob = await streamResponseToBlob(resp, controller.signal, onBytes);
+        saveBlobAsFile(blob, fileName);
+        dlJob.finish('Saved to Downloads');
+      }
+    } catch (err) {
+      if (isAbortError(err) || dlJob.isCancelled()) {
+        dlJob.cancel();
+        setStatus('Download cancelled.');
+      } else {
+        dlJob.fail(err?.message || 'Download failed.');
+        setStatus(err?.message || 'Download failed.', true);
+      }
+    }
+  }
+
+  async function collectRemoteTree(targetEntries, signal) {
     const files = [];
     const dirs = [];
     const MAX_FILES = 2000;
     const MAX_DEPTH = 16;
 
     async function walk(dirPath, relPrefix, depth) {
+      if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError');
       if (depth > MAX_DEPTH || files.length >= MAX_FILES) return;
       const qs = new URLSearchParams({ path: dirPath });
       if (showHidden) qs.set('showHidden', '1');
-      const data = await api('/api/files/list?' + qs.toString());
+      const data = await api('/api/files/list?' + qs.toString(), 'GET', undefined, { signal });
       const list = Array.isArray(data.entries) ? data.entries : [];
       for (const item of list) {
+        if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError');
         if (files.length >= MAX_FILES) break;
         const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
         if (item.isDir) {
@@ -398,6 +622,7 @@ export function installFileBrowser({
     }
 
     for (const e of targetEntries) {
+      if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError');
       if (e.isDir) {
         dirs.push(e.name);
         await walk(e.path, e.name, 1);
@@ -418,50 +643,58 @@ export function installFileBrowser({
   }
 
   async function downloadEntries(targetEntries) {
-    if (!targetEntries.length || busyDownload) return;
+    if (!targetEntries.length) return;
     if (targetEntries.length === 1 && !targetEntries[0].isDir) {
       await downloadSingleFile(targetEntries[0]);
       return;
     }
 
-    busyDownload = true;
-    updateSelectionControls();
+    const hasFolder = targetEntries.some((e) => e.isDir);
+    const picked = await pickDirectoryHandle();
+    if (picked.cancelled) {
+      setStatus('Download cancelled.');
+      return;
+    }
+    const dirHandle = picked.handle;
+
+    const controller = new AbortController();
+    const batchTitle = targetEntries.length === 1
+      ? `${targetEntries[0].name}/`
+      : `${targetEntries.length} items`;
+    const dlJob = transfer.createDownloadJob({
+      title: batchTitle,
+      totalBytes: 0,
+      totalFiles: targetEntries.length,
+      statusText: hasFolder ? 'Scanning remote folders…' : 'Preparing files…',
+      onCancel: () => controller.abort(),
+    });
+
     try {
-      const hasFolder = targetEntries.some((e) => e.isDir);
-      const canPickDir = typeof window.showDirectoryPicker === 'function';
-      let dirHandle = null;
-
-      if (canPickDir) {
-        try {
-          dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-        } catch (err) {
-          if (err?.name === 'AbortError') {
-            setStatus('Download cancelled.');
-            return;
-          }
-          dirHandle = null;
-        }
-      }
-
-      setStatus(hasFolder ? 'Scanning remote folders…' : 'Preparing files…');
-      const { files, dirs } = await collectRemoteTree(targetEntries);
+      const { files, dirs } = await collectRemoteTree(targetEntries, controller.signal);
       if (files.length === 0 && dirs.length === 0) {
+        dlJob.finish('Empty folder');
         setStatus('Nothing to download (empty folder).');
         return;
       }
 
+      const totalBytes = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+      dlJob.setTotals(totalBytes, Math.max(1, files.length));
+
       if (dirHandle) {
         for (const d of dirs) {
+          if (controller.signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
           await ensureSubdirHandle(dirHandle, d.split('/'));
         }
         let totalDoneBytes = 0;
         for (let i = 0; i < files.length; i++) {
+          if (controller.signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
           const f = files[i];
-          setStatus(`Downloading ${i + 1}/${files.length}: ${f.name} (${formatBytes(totalDoneBytes)})…`);
-          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path });
-          const resp = await fetch('/api/files/download?token=' + encodeURIComponent(prep.token), {
+          dlJob.setProgress(totalDoneBytes, i, f.name);
+          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path }, { signal: controller.signal });
+          const resp = await fetch('/api/files/download?token=' + encodeURIComponent(prep.token) + '&fast=1', {
             credentials: 'same-origin',
             cache: 'no-store',
+            signal: controller.signal,
           });
           if (!resp.ok) throw new Error(`Failed to download ${f.name} (HTTP ${resp.status})`);
           const segs = f.relPath.split('/');
@@ -469,34 +702,51 @@ export function installFileBrowser({
           const parentDir = await ensureSubdirHandle(dirHandle, segs);
           const fh = await parentDir.getFileHandle(leaf, { create: true });
           const writableStream = await fh.createWritable();
-          if (resp.body) {
-            await resp.body.pipeTo(writableStream);
-          } else {
-            const blob = await resp.blob();
-            await writableStream.write(blob);
-            await writableStream.close();
-          }
-          totalDoneBytes += f.size || 0;
+          await streamResponseToWritable(resp, writableStream, controller.signal, (delta) => {
+            totalDoneBytes += delta;
+            dlJob.setProgress(totalDoneBytes, i, f.name);
+          });
+          dlJob.setProgress(totalDoneBytes, i + 1, f.name);
         }
-        transfer.showToast(`Saved ${files.length} file${files.length === 1 ? '' : 's'} (${formatBytes(totalDoneBytes)})`, 3000);
+        dlJob.finish(`Saved to ${dirHandle.name}`);
         setStatus(`Saved ${files.length} file${files.length === 1 ? '' : 's'} to ${dirHandle.name}.`);
       } else {
+        let totalDoneBytes = 0;
         for (let i = 0; i < files.length; i++) {
+          if (controller.signal.aborted) throw new DOMException('Download cancelled', 'AbortError');
           const f = files[i];
-          setStatus(`Downloading ${i + 1}/${files.length}: ${f.name}…`);
-          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path });
-          triggerBrowserDownload(prep.token, prep.name || f.name);
-          if (i + 1 < files.length) {
-            await new Promise((r) => setTimeout(r, 180));
+          dlJob.setProgress(totalDoneBytes, i, f.name);
+          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path }, { signal: controller.signal });
+          const fileName = prep.name || f.name;
+          if ((prep.size || f.size || 0) > MAX_BLOB_FALLBACK_BYTES) {
+            triggerBrowserDownload(prep.token, fileName);
+            totalDoneBytes += Number(prep.size) || f.size || 0;
+            dlJob.setProgress(totalDoneBytes, i + 1, fileName);
+            continue;
           }
+          const resp = await fetch('/api/files/download?token=' + encodeURIComponent(prep.token) + '&fast=1', {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          if (!resp.ok) throw new Error(`Failed to download ${fileName} (HTTP ${resp.status})`);
+          const blob = await streamResponseToBlob(resp, controller.signal, (delta) => {
+            totalDoneBytes += delta;
+            dlJob.setProgress(totalDoneBytes, i, fileName);
+          });
+          saveBlobAsFile(blob, fileName);
+          dlJob.setProgress(totalDoneBytes, i + 1, fileName);
         }
-        transfer.showToast(`Started ${files.length} download${files.length === 1 ? '' : 's'}`, 2500);
+        dlJob.finish('Saved to Downloads');
       }
     } catch (err) {
-      setStatus(err?.message || 'Download failed.', true);
-    } finally {
-      busyDownload = false;
-      updateSelectionControls();
+      if (isAbortError(err) || dlJob.isCancelled()) {
+        dlJob.cancel();
+        setStatus('Download cancelled.');
+      } else {
+        dlJob.fail(err?.message || 'Download failed.');
+        setStatus(err?.message || 'Download failed.', true);
+      }
     }
   }
 

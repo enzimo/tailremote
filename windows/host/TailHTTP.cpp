@@ -60,7 +60,7 @@ bool decode(View input, std::string& out, bool query) {
 }
 bool writeAll(SOCKET socket, View data) {
     while (!data.empty()) {
-        int n = send(socket, data.data(), int(std::min<size_t>(65536, data.size())), 0);
+        int n = send(socket, data.data(), int(std::min<size_t>(262144, data.size())), 0);
         if (n <= 0) return false;
         data.remove_prefix(n);
     }
@@ -395,7 +395,7 @@ void Response::set_content(std::string data, std::string type) {
     body = std::move(data);
     set_header("Content-Type", std::move(type));
 }
-bool Response::file(const std::wstring& path, std::string type) {
+bool Response::file(const std::wstring& path, std::string type, bool paced) {
     HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (raw == INVALID_HANDLE_VALUE) return false;
@@ -405,19 +405,19 @@ bool Response::file(const std::wstring& path, std::string type) {
     fileSize = static_cast<uint64_t>(sz.QuadPart);
     set_header("Content-Type", std::move(type));
     const std::atomic<bool>* abort = stopFlag;
-    provider = [handle, size=fileSize, abort](const Sink& sink) {
-        char buf[65536];
-        const bool paceTransfer = size >= (256ull * 1024);
+    provider = [handle, size=fileSize, abort, paced](const Sink& sink) {
+        std::vector<char> buf(262144);
+        const bool paceTransfer = paced && size >= (256ull * 1024);
         for (auto left = size; left;) {
             if (abort && abort->load(std::memory_order_relaxed)) return false;
-            DWORD want = static_cast<DWORD>(std::min<uint64_t>(sizeof(buf), left));
+            DWORD want = static_cast<DWORD>(std::min<uint64_t>(buf.size(), left));
             DWORD got = 0;
-            if (!ReadFile(handle.get(), buf, want, &got, nullptr) || got == 0) return false;
+            if (!ReadFile(handle.get(), buf.data(), want, &got, nullptr) || got == 0) return false;
             if (paceTransfer) {
                 globalTransferPacer().pace(got, abort);
                 if (abort && abort->load(std::memory_order_relaxed)) return false;
             }
-            if (!sink(buf, got)) return false;
+            if (!sink(buf.data(), got)) return false;
             left -= got;
         }
         return true;
@@ -565,6 +565,11 @@ void Server::listen_after_bind() {
             closesocket(s);
             continue;
         }
+        BOOL nodelay = TRUE;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+        int sockBuf = 1024 * 1024;
+        setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sockBuf), sizeof(sockBuf));
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&sockBuf), sizeof(sockBuf));
         insertUnique(workers, s);
         std::thread([this, s, addr, len]{
             char host[NI_MAXHOST], port[NI_MAXSERV];

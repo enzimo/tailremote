@@ -396,6 +396,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   function destinationBadgeLabel(job) {
+    if (job.direction === 'download') return 'Download';
     if (job.destination === 'folder' && job.targetLabel) return job.targetLabel;
     if (job.destination === 'desktop') return t('drop.desktop.title');
     if (job.destination === 'clipboard') return job.autoPaste?.appLabel || t('drop.clipboard.title');
@@ -403,6 +404,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   function destinationDoneLabel(job) {
+    if (job.direction === 'download') return job.doneLabel || 'Downloaded';
     if (job.destination === 'folder' && job.targetLabel) return t('transfer.savedToFolder', { name: job.targetLabel });
     if (job.destination === 'desktop') return t('transfer.savedToDesktop');
     if (job.destination === 'clipboard') return t('transfer.copiedToClipboard');
@@ -410,6 +412,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   function jobSummaryName(job) {
+    if (job.direction === 'download') return job.title || 'file';
     const roots = job.topLevelNames;
     if (roots.length === 1) {
       return roots[0].isDir ? `${roots[0].name}/` : roots[0].name;
@@ -418,6 +421,13 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   function jobTitle(job) {
+    if (job.direction === 'download') {
+      const base = job.currentTitle || job.title || 'Download';
+      if (job.totalFiles > 1) {
+        return `${base} (${job.completedFiles}/${job.totalFiles})`;
+      }
+      return base;
+    }
     const roots = job.topLevelNames;
     if (roots.length === 1 && !roots[0].isDir && job.items.length === 1) {
       return roots[0].name;
@@ -452,11 +462,29 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     return t('transfer.toastSavedDownloads', { summary });
   }
 
+  const activeDownloadListeners = new Set();
+
+  function activeDownloadCount() {
+    let n = 0;
+    for (const j of jobs) {
+      if (j.direction === 'download' && j.status === 'running') n++;
+    }
+    return n;
+  }
+
+  function notifyActiveDownloadChange() {
+    const count = activeDownloadCount();
+    for (const fn of activeDownloadListeners) {
+      try { fn(count); } catch {}
+    }
+  }
+
   function removeJob(job) {
     clearTimeout(job.queueTimer);
     clearTimeout(job.dismissTimer);
     const idx = jobs.indexOf(job);
     if (idx !== -1) jobs.splice(idx, 1);
+    if (job.direction === 'download') notifyActiveDownloadChange();
     scheduleRenderQueue();
   }
 
@@ -469,6 +497,13 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     clearTimeout(job.queueTimer);
     clearTimeout(job.dismissTimer);
     job.status = 'cancelled';
+    if (job.direction === 'download') {
+      try { job.onCancel?.(); } catch {}
+      notifyActiveDownloadChange();
+      scheduleRenderQueue();
+      job.dismissTimer = setTimeout(() => removeJob(job), 3000);
+      return;
+    }
     for (const item of job.items) {
       if (item.status === 'pending') item.status = 'cancelled';
     }
@@ -522,23 +557,31 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'tqCancel';
-      btn.textContent = '×';
       if (job.status === 'committing') {
+        btn.className = 'tqCancel';
+        btn.textContent = '×';
         btn.disabled = true;
         btn.hidden = true;
+      } else if (job.status === 'running' || job.status === 'queued') {
+        btn.className = 'tqCancel is-running';
+        btn.textContent = 'Cancel';
+        btn.setAttribute('aria-label', t('transfer.cancel'));
+        btn.onclick = () => cancelJob(job);
       } else {
-        btn.setAttribute('aria-label', job.status === 'running' ? t('transfer.cancel') : t('toast.dismiss'));
+        btn.className = 'tqCancel';
+        btn.textContent = '×';
+        btn.setAttribute('aria-label', t('toast.dismiss'));
         btn.onclick = () => cancelJob(job);
       }
 
       top.append(badge, title, btn);
 
+      const itemCount = job.direction === 'download' ? Math.max(1, job.totalFiles || 1) : Math.max(1, job.items.length);
       const pct = job.totalBytes > 0
         ? Math.min(100, Math.round((job.uploadedBytes / job.totalBytes) * 100))
         : (job.status === 'done' || job.status === 'committing'
           ? 100
-          : Math.round((job.completedFiles / Math.max(1, job.items.length)) * 100));
+          : Math.round((job.completedFiles / itemCount) * 100));
 
       const track = document.createElement('div');
       track.className = 'tqTrack';
@@ -554,10 +597,14 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       metaRight.className = 'tqMetaRight';
 
       if (job.status === 'running' || job.status === 'committing') {
-        const sizeStr = job.totalBytes > 0
-          ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
-          : `${job.completedFiles}/${job.items.length}`;
-        metaLeft.textContent = `${pct}% · ${sizeStr}`;
+        if (job.direction === 'download' && job.statusText && job.uploadedBytes === 0) {
+          metaLeft.textContent = job.statusText;
+        } else {
+          const sizeStr = job.totalBytes > 0
+            ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
+            : (job.uploadedBytes > 0 ? formatBytes(job.uploadedBytes) : `${job.completedFiles}/${itemCount}`);
+          metaLeft.textContent = job.totalBytes > 0 ? `${pct}% · ${sizeStr}` : sizeStr;
+        }
         const parts = [];
         const spd = formatSpeed(job.speedBps);
         const eta = formatEta(job.etaSec);
@@ -566,11 +613,11 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
         metaRight.textContent = parts.join(' · ');
       } else if (job.status === 'done') {
         metaLeft.textContent = destinationDoneLabel(job);
-        metaRight.textContent = formatBytes(job.totalBytes);
+        metaRight.textContent = formatBytes(job.totalBytes || job.uploadedBytes);
       } else if (job.status === 'cancelled') {
         metaLeft.textContent = t('transfer.cancelled');
       } else {
-        metaLeft.textContent = job.errorMessage || t('transfer.uploadFailed');
+        metaLeft.textContent = job.errorMessage || (job.direction === 'download' ? 'Download failed' : t('transfer.uploadFailed'));
       }
 
       meta.append(metaLeft, metaRight);
@@ -612,6 +659,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       xhr.setRequestHeader('X-Destination', destination);
       if (destination === 'folder' && destPath) {
         xhr.setRequestHeader('X-Destination-Path', encodeURIComponent(destPath));
+        xhr.setRequestHeader('X-Unthrottled', '1');
       }
       xhr.upload.onprogress = (e) => {
         if (onProgress && e.lengthComputable) onProgress(e.loaded, e.total);
@@ -1154,7 +1202,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
         actionLabel: t('transfer.download'),
         onAction: () => {
           const link = document.createElement('a');
-          link.href = '/api/files/download?token=' + encodeURIComponent(msg.token);
+          link.href = '/api/files/download?token=' + encodeURIComponent(msg.token) + '&fast=1';
           link.download = msg.name;
           document.body.append(link);
           link.click();
@@ -1557,6 +1605,119 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     enqueueDropJob(items, topLevelNames, 'folder', { destPath, targetLabel, onDone });
   }
 
+  function createDownloadJob({ title, totalBytes = 0, totalFiles = 1, statusText = '', onCancel = null }) {
+    const now = performance.now();
+    const job = {
+      id: ++nextJobId,
+      direction: 'download',
+      destination: 'download',
+      title: title || 'Download',
+      currentTitle: title || 'Download',
+      statusText,
+      doneLabel: '',
+      totalBytes: Number(totalBytes) || 0,
+      totalFiles: Number(totalFiles) || 1,
+      uploadedBytes: 0,
+      completedFiles: 0,
+      items: [],
+      topLevelNames: [],
+      status: 'running',
+      errorMessage: '',
+      startedAt: now,
+      lastSampleAt: now,
+      lastSampleBytes: 0,
+      speedBps: 0,
+      etaSec: null,
+      xhrs: new Set(),
+      onCancel,
+      showInQueue: true,
+      queueTimer: null,
+      dismissTimer: null,
+    };
+    jobs.push(job);
+    if (queueCollapsed && queueEl && queueToggleEl) {
+      queueCollapsed = false;
+      queueEl.classList.remove('collapsed');
+      queueToggleEl.setAttribute('aria-expanded', 'true');
+      queueToggleEl.setAttribute('aria-label', t('transfer.collapse'));
+    }
+    notifyActiveDownloadChange();
+    scheduleRenderQueue();
+
+    return {
+      setStatus(text) {
+        if (job.status !== 'running') return;
+        job.statusText = text || '';
+        scheduleRenderQueue();
+      },
+      setTotals(bytes, files) {
+        if (job.status !== 'running') return;
+        if (Number.isFinite(bytes) && bytes >= 0) job.totalBytes = bytes;
+        if (Number.isFinite(files) && files >= 1) job.totalFiles = files;
+        scheduleRenderQueue();
+      },
+      setProgress(loadedBytes, completedFiles, currentTitle) {
+        if (job.status !== 'running') return;
+        const clamped = job.totalBytes > 0 ? Math.min(job.totalBytes, loadedBytes) : loadedBytes;
+        job.uploadedBytes = Math.max(0, clamped);
+        if (typeof completedFiles === 'number') job.completedFiles = completedFiles;
+        if (currentTitle) job.currentTitle = currentTitle;
+        const tNow = performance.now();
+        const dtMs = tNow - job.lastSampleAt;
+        if (dtMs >= 200) {
+          const deltaBytes = Math.max(0, job.uploadedBytes - job.lastSampleBytes);
+          const instBps = (deltaBytes * 1000) / dtMs;
+          job.speedBps = job.speedBps === 0 ? instBps : (job.speedBps * 0.7 + instBps * 0.3);
+          job.lastSampleAt = tNow;
+          job.lastSampleBytes = job.uploadedBytes;
+          if (job.totalBytes > 0 && job.speedBps > 0) {
+            job.etaSec = Math.max(0, job.totalBytes - job.uploadedBytes) / job.speedBps;
+          } else {
+            job.etaSec = null;
+          }
+        }
+        scheduleRenderQueue();
+      },
+      finish(doneLabel = 'Downloaded') {
+        if (job.status !== 'running') return;
+        job.status = 'done';
+        job.doneLabel = doneLabel;
+        if (job.totalBytes > 0) job.uploadedBytes = job.totalBytes;
+        job.completedFiles = job.totalFiles;
+        job.etaSec = 0;
+        notifyActiveDownloadChange();
+        scheduleRenderQueue();
+        job.dismissTimer = setTimeout(() => removeJob(job), DONE_AUTO_DISMISS_MS);
+      },
+      fail(message) {
+        if (job.status !== 'running') return;
+        job.status = 'error';
+        job.errorMessage = message || 'Download failed';
+        notifyActiveDownloadChange();
+        scheduleRenderQueue();
+      },
+      cancel() {
+        cancelJob(job);
+      },
+      isCancelled() {
+        return job.status === 'cancelled';
+      },
+    };
+  }
+
+  function cancelAllDownloads() {
+    for (const j of Array.from(jobs)) {
+      if (j.direction === 'download' && (j.status === 'running' || j.status === 'queued')) {
+        cancelJob(j);
+      }
+    }
+  }
+
+  function onActiveDownloadsChange(fn) {
+    activeDownloadListeners.add(fn);
+    return () => activeDownloadListeners.delete(fn);
+  }
+
   return {
     showToast: (text, durationMs) => showTransferToast(text, { autoHideMs: durationMs }),
     syncClipboardBeforePaste,
@@ -1564,5 +1725,9 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     handleRemoteMessage,
     uploadToFolder,
     collectDroppedItems,
+    createDownloadJob,
+    cancelAllDownloads,
+    hasActiveDownloads: () => activeDownloadCount() > 0,
+    onActiveDownloadsChange,
   };
 }

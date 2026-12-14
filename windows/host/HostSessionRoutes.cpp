@@ -443,8 +443,11 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         } folderLeaseGuard{&transfer, upload.folderLeaseKey};
         uint64_t bytes = 0;
         bool writeOk = true;
+        const bool unthrottledUpload = (r.get_header_value("x-unthrottled") == "1" || destination == "folder");
         bool ok = reader([&](const char* data, size_t len) {
-            http::globalTransferPacer().pace(len, res.stopFlag);
+            if (!unthrottledUpload) {
+                http::globalTransferPacer().pace(len, res.stopFlag);
+            }
             if (res.stopFlag && res.stopFlag->load(std::memory_order_relaxed)) {
                 writeOk = false;
                 return false;
@@ -551,7 +554,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto token = r.get_param_value("token");
         auto entry = token.empty() ? std::nullopt : transfer.lookupDownload(token);
         if (!entry) return replyError(res, "File is no longer available.", 404);
-        if (!res.file(entry->path, "application/octet-stream"))
+        const bool paced = (r.get_param_value("fast") != "1");
+        if (!res.file(entry->path, "application/octet-stream", paced))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
         for (unsigned char c : entry->name) {

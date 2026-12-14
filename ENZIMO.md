@@ -13,8 +13,10 @@ Our patchset is intentionally kept minimal so periodic upstream syncs stay clean
 2. **Upstream self-updater disabled by default (`macos/Sources/TailRemote/Updater.swift`, `windows/host/Updater.cpp`)**:
    - Prevents installed hosts from automatically polling `https://updates.tailremote.com/latest.json` or replacing Enzimo-built binaries with unvetted upstream releases (and avoids upstream macOS symlink updater issue #27).
    - Windows `checkForUpdates` retains `manifestUrlOverride` support for unit tests.
-3. **Remote File Browser & bidirectional copy (`web/files.js`, `macos/Sources/TailRemote/PlatformTransfer.swift`, `windows/host/Transfer.cpp`)**:
+3. **Remote File Browser & bidirectional copy (`web/files.js`, `web/transfer.js`, `macos/Sources/TailRemote/PlatformTransfer.swift`, `windows/host/Transfer.cpp`)**:
    - Adds a **Files** button and file browser modal in the viewer toolbar with quick roots (Home, Desktop, Downloads, Documents, Drives/Volumes), breadcrumbs, path navigation, filter, hidden-files toggle, New Folder (`POST /api/files/mkdir`), single/multi-file and recursive folder downloads (`GET /api/files/list` + `POST /api/files/prepare-download` → streaming `GET /api/files/download`), and file/folder/drag-and-drop uploads directly into the currently browsed folder.
+   - Clicking a file toggles row selection instead of auto-starting a download (downloads start only via the row Download button or Download selected).
+   - Streams all downloads through the Transfer Queue with live progress/speed/ETA, instant cancellation (aborting the HTTP stream and cleaning up partial files), larger 256 KiB server I/O buffers (`TCP_NODELAY` + 1 MiB socket buffers on Windows, 2 MiB batched File System Access writes in the viewer), and an unthrottled transfer mode (`?fast=1` / `X-Unthrottled: 1`) so explicit File Browser transfers are not clamped to 512 KiB/s by the WebRTC congestion pacer during active remote sessions.
 
 ## Periodic Upstream Sync & Audit
 

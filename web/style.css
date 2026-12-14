@@ -841,6 +841,10 @@ body.view-mode {
   background: rgba(16, 185, 129, 0.22);
   color: #a7f3d0;
 }
+.tqBadge.dest-download {
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+}
 .tqTitle {
   flex: 1 1 auto;
   min-width: 0;
@@ -865,6 +869,19 @@ body.view-mode {
 .tqCancel:hover {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.1);
+}
+.tqCancel.is-running {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.34);
+}
+.tqCancel.is-running:hover {
+  color: #ffffff;
+  background: rgba(239, 68, 68, 0.38);
+  border-color: rgba(248, 113, 113, 0.65);
 }
 .tqTrack {
   height: 4px;
@@ -2286,6 +2303,28 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   font-size: 12.5px;
   color: var(--faint);
   flex-shrink: 0;
+}
+.filesFooterLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.filesStatus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filesSmallBtn.danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fca5a5;
+  flex-shrink: 0;
+}
+.filesSmallBtn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.34);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #ffffff;
 }
 .filesStatus.is-error {
   color: #f87171;
