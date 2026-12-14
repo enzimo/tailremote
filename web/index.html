@@ -18,6 +18,7 @@
     <link rel="modulepreload" href="/input.js" />
     <link rel="modulepreload" href="/mobile-ui.js" />
     <link rel="modulepreload" href="/panels.js" />
+    <link rel="modulepreload" href="/files.js" />
     <link rel="modulepreload" href="/transfer.js" />
     <link rel="modulepreload" href="/zoom.js" />
     <script>
@@ -195,6 +196,12 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.sound">Sound</span>
         </button>
+        <button id="filesButton" aria-haspopup="dialog" aria-expanded="false" title="Browse and transfer files">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+          </svg>
+          <span class="btnLabel">Files</span>
+        </button>
         <button id="mouseButton" class="touch-only" aria-pressed="false" aria-label="Toggle mouse buttons" data-i18n-aria="toolbar.mouseAria">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4" y="2" width="8" height="12" rx="4" />
@@ -261,6 +268,76 @@
           </fieldset>
         </template>
       </dialog>
+      <div id="filesModal" class="filesModal" role="dialog" aria-modal="true" aria-labelledby="filesTitle" hidden>
+        <div class="filesCard">
+          <div class="filesHeader">
+            <div class="filesTitleGroup">
+              <svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+              </svg>
+              <h2 id="filesTitle">Files</h2>
+            </div>
+            <div class="filesHeaderActions">
+              <label class="filesHiddenToggle">
+                <input type="checkbox" id="filesShowHidden" />
+                <span>Hidden</span>
+              </label>
+              <button type="button" id="filesRefresh" class="filesIconBtn" title="Refresh" aria-label="Refresh">↻</button>
+              <button type="button" id="filesClose" class="filesIconBtn" title="Close" aria-label="Close">×</button>
+            </div>
+          </div>
+          <div id="filesRoots" class="filesRoots" role="toolbar" aria-label="Quick locations"></div>
+          <div class="filesNavRow">
+            <button type="button" id="filesUp" class="filesSmallBtn" title="Up one folder" aria-label="Up one folder">↑</button>
+            <div id="filesBreadcrumbs" class="filesBreadcrumbs" aria-label="Current path"></div>
+            <form id="filesPathForm" class="filesPathForm" hidden>
+              <input id="filesPathInput" type="text" autocomplete="off" spellcheck="false" aria-label="Go to path" />
+              <button type="submit" class="filesSmallBtn">Go</button>
+            </form>
+            <button type="button" id="filesEditPath" class="filesSmallBtn" title="Edit path" aria-label="Edit path">✎</button>
+          </div>
+          <div class="filesActionBar">
+            <div class="filesActionGroup">
+              <button type="button" id="filesUploadBtn" class="filesActionBtn primary">Upload files</button>
+              <button type="button" id="filesUploadFolderBtn" class="filesActionBtn">Upload folder</button>
+              <button type="button" id="filesMkdirBtn" class="filesActionBtn">New folder</button>
+              <button type="button" id="filesDownloadSelBtn" class="filesActionBtn" disabled>Download selected</button>
+              <input type="file" id="filesUploadInput" multiple hidden />
+              <input type="file" id="filesUploadFolderInput" webkitdirectory multiple hidden />
+            </div>
+            <input id="filesFilterInput" class="filesFilterInput" type="search" placeholder="Filter in folder…" aria-label="Filter files in folder" />
+          </div>
+          <form id="filesMkdirForm" class="filesMkdirForm" hidden>
+            <input id="filesMkdirInput" type="text" placeholder="New folder name…" autocomplete="off" spellcheck="false" required />
+            <button type="submit" class="filesSmallBtn primary">Create</button>
+            <button type="button" id="filesMkdirCancel" class="filesSmallBtn">Cancel</button>
+          </form>
+          <div class="filesTableWrap">
+            <table class="filesTable">
+              <thead>
+                <tr>
+                  <th class="filesColCheck"><input type="checkbox" id="filesSelectAll" aria-label="Select all" /></th>
+                  <th class="filesColName">Name</th>
+                  <th class="filesColSize">Size</th>
+                  <th class="filesColMod">Modified</th>
+                  <th class="filesColActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="filesBody"></tbody>
+            </table>
+            <div id="filesEmpty" class="filesEmpty" hidden>This folder is empty.</div>
+          </div>
+          <div class="filesFooter">
+            <span id="filesStatus" class="filesStatus" role="status"></span>
+            <span class="filesHint">Tip: drop files or folders here to upload into this directory</span>
+          </div>
+          <div id="filesDropOverlay" class="filesDropOverlay" hidden>
+            <div class="filesDropBox">
+              <span id="filesDropLabel">Drop files or folders to upload</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
   </body>
 </html>

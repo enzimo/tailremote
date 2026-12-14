@@ -507,6 +507,207 @@ final class PlatformTransfer {
         downloads[token]
     }
 
+    private func registerDownloadToken(url: URL, name: String, size: Int64) -> String {
+        let token = UUID().uuidString
+        let entry = DownloadEntry(url: url, name: name, size: size)
+        while downloadOrder.count >= 64 {
+            let oldest = downloadOrder.removeFirst()
+            downloads.removeValue(forKey: oldest)
+        }
+        downloads[token] = entry
+        downloadOrder.append(token)
+        return token
+    }
+
+    func listDirectory(rawPath: String?, showHidden: Bool) throws -> [String: Any] {
+        let fm = FileManager.default
+        let homePath = NSHomeDirectory()
+        var roots: [[String: Any]] = []
+        let quickRoots: [(String, String, String)] = [
+            ("Home", homePath, "home"),
+            ("Desktop", (homePath as NSString).appendingPathComponent("Desktop"), "desktop"),
+            ("Downloads", (homePath as NSString).appendingPathComponent("Downloads"), "downloads"),
+            ("Documents", (homePath as NSString).appendingPathComponent("Documents"), "documents"),
+            ("Macintosh HD", "/", "drive"),
+        ]
+        for (name, path, kind) in quickRoots {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+                roots.append(["name": name, "path": path, "kind": kind])
+            }
+        }
+        if let volumes = try? fm.contentsOfDirectory(
+            at: URL(fileURLWithPath: "/Volumes"),
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for vol in volumes.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+                let vals = try? vol.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard vals?.isDirectory == true else { continue }
+                if vals?.isSymbolicLink == true,
+                   vol.resolvingSymlinksInPath().standardizedFileURL.path == "/" {
+                    continue
+                }
+                roots.append(["name": vol.lastPathComponent, "path": vol.path, "kind": "drive"])
+            }
+        }
+
+        let requested = (rawPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetRaw = requested.isEmpty ? homePath : requested
+        guard targetRaw.utf8.count <= 2048,
+              targetRaw.hasPrefix("/"),
+              !Self.hasParentTraversalComponent(targetRaw),
+              targetRaw.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) else {
+            throw PlatformError("Invalid directory path.", status: 400)
+        }
+
+        let canonicalURL = URL(fileURLWithPath: targetRaw).resolvingSymlinksInPath().standardizedFileURL
+        let canonicalPath = canonicalURL.path
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: canonicalPath, isDirectory: &isDir), isDir.boolValue else {
+            throw PlatformError("Directory not found.", status: 404)
+        }
+
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isHiddenKey]
+        let options: FileManager.DirectoryEnumerationOptions = showHidden ? [] : [.skipsHiddenFiles]
+        let items: [URL]
+        do {
+            items = try fm.contentsOfDirectory(at: canonicalURL, includingPropertiesForKeys: keys, options: options)
+        } catch {
+            throw PlatformError("Access denied or unreadable directory.", status: 403)
+        }
+
+        struct RawEntry {
+            let name: String
+            let path: String
+            let isDir: Bool
+            let size: Int64
+            let modifiedMs: Int64
+        }
+
+        var rawEntries: [RawEntry] = []
+        rawEntries.reserveCapacity(min(items.count, 5000))
+        var truncated = false
+        for item in items {
+            if rawEntries.count >= 5000 {
+                truncated = true
+                break
+            }
+            let vals = try? item.resourceValues(forKeys: Set(keys))
+            let itemIsDir = vals?.isDirectory == true
+            let itemSize = itemIsDir ? Int64(0) : Int64(vals?.fileSize ?? 0)
+            let modMs = Int64(((vals?.contentModificationDate?.timeIntervalSince1970) ?? 0) * 1000)
+            rawEntries.append(RawEntry(
+                name: item.lastPathComponent,
+                path: item.path,
+                isDir: itemIsDir,
+                size: max(0, itemSize),
+                modifiedMs: max(0, modMs)
+            ))
+        }
+        rawEntries.sort { a, b in
+            if a.isDir != b.isDir { return a.isDir && !b.isDir }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+
+        let entries: [[String: Any]] = rawEntries.map { e in
+            [
+                "name": e.name,
+                "path": e.path,
+                "isDir": e.isDir,
+                "size": e.size,
+                "modifiedMs": e.modifiedMs,
+            ]
+        }
+
+        let parentPath: String
+        if canonicalPath == "/" {
+            parentPath = ""
+        } else {
+            parentPath = canonicalURL.deletingLastPathComponent().path
+        }
+        let writable = registerProbedFolder(canonicalPath) != nil
+        return [
+            "path": canonicalPath,
+            "parent": parentPath,
+            "sep": "/",
+            "writable": writable,
+            "truncated": truncated,
+            "roots": roots,
+            "entries": entries,
+        ]
+    }
+
+    func prepareDownload(rawPath: String) throws -> [String: Any] {
+        guard !rawPath.isEmpty,
+              rawPath.utf8.count <= 2048,
+              rawPath.hasPrefix("/"),
+              !Self.hasParentTraversalComponent(rawPath),
+              rawPath.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) else {
+            throw PlatformError("Invalid file path.", status: 400)
+        }
+        let canonicalURL = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: canonicalURL.path, isDirectory: &isDir) else {
+            throw PlatformError("File not found.", status: 404)
+        }
+        guard !isDir.boolValue else {
+            throw PlatformError("Requested path is not a regular file.", status: 400)
+        }
+        guard fm.isReadableFile(atPath: canonicalURL.path) else {
+            throw PlatformError("Access denied.", status: 403)
+        }
+        let attrs = try fm.attributesOfItem(atPath: canonicalURL.path)
+        let size = (attrs[.size] as? Int64) ?? 0
+        let name = canonicalURL.lastPathComponent
+        let token = registerDownloadToken(url: canonicalURL, name: name, size: max(0, size))
+        return [
+            "token": token,
+            "name": name,
+            "size": max(0, size),
+        ]
+    }
+
+    func createBrowseDirectory(rawParentPath: String, rawName: String) throws -> [String: Any] {
+        guard !rawParentPath.isEmpty,
+              rawParentPath.utf8.count <= 2048,
+              rawParentPath.hasPrefix("/"),
+              !Self.hasParentTraversalComponent(rawParentPath),
+              rawParentPath.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) else {
+            throw PlatformError("Invalid parent folder.", status: 400)
+        }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty,
+              name.utf8.count <= 255,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains(":"),
+              name.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) else {
+            throw PlatformError("Invalid folder name.", status: 400)
+        }
+        let parentURL = URL(fileURLWithPath: rawParentPath).resolvingSymlinksInPath().standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
+            throw PlatformError("Parent folder not found.", status: 404)
+        }
+        guard fm.isWritableFile(atPath: parentURL.path) else {
+            throw PlatformError("Access denied.", status: 403)
+        }
+        let targetURL = parentURL.appendingPathComponent(name, isDirectory: true)
+        if fm.fileExists(atPath: targetURL.path) {
+            throw PlatformError("A folder or file with that name already exists.", status: 409)
+        }
+        try fm.createDirectory(at: targetURL, withIntermediateDirectories: false)
+        return [
+            "name": name,
+            "path": targetURL.path,
+        ]
+    }
+
     static func htmlContainsMedia(_ html: String) -> Bool {
         html.range(
             of: #"<(?:img|svg|picture|canvas|video|object)\b|data:image/"#,
@@ -527,16 +728,8 @@ final class PlatformTransfer {
             if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), !isDir.boolValue,
                let attrs = try? FileManager.default.attributesOfItem(atPath: first.path),
                let size = attrs[.size] as? Int64, size > 0 {
-                let token = UUID().uuidString
-                let entry = DownloadEntry(url: first, name: first.lastPathComponent, size: size)
-                // Keep at most 8 recent download tokens in strict FIFO order.
-                while downloadOrder.count >= 8 {
-                    let oldest = downloadOrder.removeFirst()
-                    downloads.removeValue(forKey: oldest)
-                }
-                downloads[token] = entry
-                downloadOrder.append(token)
-                emit(["type": "clipboard-file", "name": entry.name, "size": entry.size, "token": token])
+                let token = registerDownloadToken(url: first, name: first.lastPathComponent, size: size)
+                emit(["type": "clipboard-file", "name": first.lastPathComponent, "size": size, "token": token])
                 return
             }
         }

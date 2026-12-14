@@ -1028,6 +1028,232 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
     return true;
 }
 
+bool Transfer::listDirectory(const std::string& rawPath, bool showHidden, BrowseListing& out,
+                             std::string* err, int* httpStatus) const {
+    auto fail = [&](int status, const char* msg) {
+        if (httpStatus) *httpStatus = status;
+        if (err) *err = msg;
+        return false;
+    };
+
+    SessionUserImpersonation impersonate(/*requireInService=*/true);
+    if (!impersonate.ok) {
+        return fail(403, impersonate.error.empty() ? "Active user session unavailable." : impersonate.error.c_str());
+    }
+
+    out = {};
+    std::wstring homeDir;
+    auto addKnownRoot = [&](REFKNOWNFOLDERID id, const char* label, const char* kind, bool saveHome = false) {
+        std::wstring p;
+        if (knownFolder(id, p) && fs::isDirectory(p)) {
+            if (saveHome) homeDir = p;
+            out.roots.push_back(BrowseRoot{label, wideToUtf8(p), kind});
+        }
+    };
+    addKnownRoot(FOLDERID_Profile, "Home", "home", /*saveHome=*/true);
+    addKnownRoot(FOLDERID_Desktop, "Desktop", "desktop");
+    addKnownRoot(FOLDERID_Downloads, "Downloads", "downloads");
+    addKnownRoot(FOLDERID_Documents, "Documents", "documents");
+
+    wchar_t drivesBuf[512]{};
+    DWORD drivesLen = GetLogicalDriveStringsW(ARRAYSIZE(drivesBuf) - 1, drivesBuf);
+    for (const wchar_t* d = drivesBuf; d && *d && (d - drivesBuf) < static_cast<ptrdiff_t>(drivesLen); d += wcslen(d) + 1) {
+        UINT dtype = GetDriveTypeW(d);
+        if (dtype == DRIVE_FIXED || dtype == DRIVE_REMOVABLE || dtype == DRIVE_REMOTE || dtype == DRIVE_RAMDISK) {
+            std::string dp = wideToUtf8(d);
+            out.roots.push_back(BrowseRoot{dp, dp, "drive"});
+        }
+    }
+
+    std::wstring targetWide;
+    if (rawPath.empty()) {
+        if (!homeDir.empty()) {
+            targetWide = homeDir;
+        } else if (!out.roots.empty()) {
+            targetWide = utf8ToWide(out.roots[0].path);
+        } else {
+            return fail(404, "No browsable root directories found.");
+        }
+    } else {
+        if (rawPath.size() > 2048) return fail(400, "Path is too long.");
+        for (unsigned char c : rawPath) {
+            if (c < 0x20 || c == 0x7F) return fail(400, "Invalid path.");
+        }
+        targetWide = utf8ToWide(rawPath);
+        if (hasWinParentTraversal(targetWide)) return fail(400, "Invalid path.");
+    }
+
+    if (targetWide.size() == 2 && fs::isDriveLetter(targetWide[0]) && targetWide[1] == L':') {
+        targetWide.push_back(L'\\');
+    }
+    if (!fs::isAbsolute(targetWide)) return fail(400, "Path must be absolute.");
+
+    std::wstring canonical = fs::canonicalPath(targetWide);
+    if (canonical.empty() || !fs::isDirectory(canonical)) {
+        const DWORD lastErr = GetLastError();
+        if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+        return fail(404, "Directory not found.");
+    }
+
+    std::wstring pattern = fs::join(canonical, L"*");
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        const DWORD lastErr = GetLastError();
+        if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+        if (lastErr != ERROR_FILE_NOT_FOUND && lastErr != ERROR_NO_MORE_FILES) {
+            return fail(500, "Could not list directory.");
+        }
+    } else {
+        constexpr size_t kMaxEntries = 5000;
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (!showHidden && (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) continue;
+            if (out.entries.size() >= kMaxEntries) {
+                out.truncated = true;
+                break;
+            }
+            const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            const uint64_t size = isDir ? 0ULL : ((static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow);
+            const uint64_t ft100ns = (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+            constexpr uint64_t kEpochDiff100ns = 116444736000000000ULL;
+            const uint64_t modMs = ft100ns > kEpochDiff100ns ? (ft100ns - kEpochDiff100ns) / 10000ULL : 0ULL;
+            std::wstring fullChild = fs::join(canonical, fd.cFileName);
+            out.entries.push_back(BrowseEntry{
+                wideToUtf8(fd.cFileName),
+                wideToUtf8(fullChild),
+                isDir,
+                size,
+                modMs
+            });
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+
+    std::sort(out.entries.begin(), out.entries.end(), [](const BrowseEntry& a, const BrowseEntry& b) {
+        if (a.isDir != b.isDir) return a.isDir > b.isDir;
+        const size_t n = std::min(a.name.size(), b.name.size());
+        for (size_t i = 0; i < n; ++i) {
+            unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a.name[i])));
+            unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b.name[i])));
+            if (ca != cb) return ca < cb;
+        }
+        return a.name.size() < b.name.size();
+    });
+
+    out.path = wideToUtf8(canonical);
+    if (!fs::isRootPath(canonical)) {
+        std::wstring parentW = fs::parentPath(canonical);
+        if (!parentW.empty() && _wcsicmp(parentW.c_str(), canonical.c_str()) != 0) {
+            out.parent = wideToUtf8(parentW);
+        }
+    }
+    out.writable = registerProbedFolder(out.path);
+    return true;
+}
+
+bool Transfer::prepareDownload(const std::string& rawPath, PreparedDownload& out,
+                               std::string* err, int* httpStatus) {
+    auto fail = [&](int status, const char* msg) {
+        if (httpStatus) *httpStatus = status;
+        if (err) *err = msg;
+        return false;
+    };
+    if (rawPath.empty() || rawPath.size() > 2048) return fail(400, "Invalid file path.");
+    for (unsigned char c : rawPath) {
+        if (c < 0x20 || c == 0x7F) return fail(400, "Invalid file path.");
+    }
+    std::wstring wide = utf8ToWide(rawPath);
+    if (!fs::isAbsolute(wide) || hasWinParentTraversal(wide)) return fail(400, "Invalid file path.");
+
+    std::wstring canonical;
+    uint64_t size = 0;
+    {
+        SessionUserImpersonation impersonate(/*requireInService=*/true);
+        if (!impersonate.ok) {
+            return fail(403, impersonate.error.empty() ? "Active user session unavailable." : impersonate.error.c_str());
+        }
+        HANDLE h = CreateFileW(wide.c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            const DWORD lastErr = GetLastError();
+            if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+            return fail(404, "File not found.");
+        }
+        BY_HANDLE_FILE_INFORMATION info{};
+        LARGE_INTEGER fileSz{};
+        bool okInfo = GetFileInformationByHandle(h, &info) && GetFileSizeEx(h, &fileSz);
+        wchar_t finalBuf[MAX_PATH * 4]{};
+        DWORD len = GetFinalPathNameByHandleW(h, finalBuf, static_cast<DWORD>(std::size(finalBuf)), FILE_NAME_NORMALIZED);
+        CloseHandle(h);
+        if (!okInfo || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return fail(400, "Requested path is not a regular file.");
+        }
+        if (len == 0 || len >= std::size(finalBuf)) {
+            canonical = wide;
+        } else {
+            canonical.assign(finalBuf, len);
+            if (canonical.rfind(L"\\\\?\\UNC\\", 0) == 0) canonical = L"\\\\" + canonical.substr(8);
+            else if (canonical.rfind(L"\\\\?\\", 0) == 0) canonical.erase(0, 4);
+        }
+        size = fileSz.QuadPart >= 0 ? static_cast<uint64_t>(fileSz.QuadPart) : 0ULL;
+    }
+
+    std::string token = randomToken();
+    std::string name = wideToUtf8(fs::filename(canonical));
+    {
+        std::lock_guard lock(mutex_);
+        while (downloads_.size() >= 64) downloads_.erase(downloads_.begin());
+        downloads_.emplace_back(token, DownloadEntry{canonical, name});
+    }
+    out = PreparedDownload{std::move(token), std::move(name), size};
+    return true;
+}
+
+bool Transfer::createBrowseDirectory(const std::string& rawParentPath, const std::string& rawName,
+                                     std::string& outPath, std::string& outName,
+                                     std::string* err, int* httpStatus) const {
+    auto fail = [&](int status, const char* msg) {
+        if (httpStatus) *httpStatus = status;
+        if (err) *err = msg;
+        return false;
+    };
+    if (rawParentPath.empty() || rawParentPath.size() > 2048) return fail(400, "Invalid parent folder.");
+    if (rawName.empty() || rawName.size() > 255) return fail(400, "Invalid folder name.");
+    for (unsigned char c : rawName) {
+        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            return fail(400, "Invalid folder name.");
+        }
+    }
+    std::string trimmed = rawName;
+    while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t')) trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t' || trimmed.back() == '.')) trimmed.pop_back();
+    if (trimmed.empty() || trimmed == "." || trimmed == ".." || transfer_path::isWindowsReservedDeviceName(trimmed)) {
+        return fail(400, "Invalid folder name.");
+    }
+
+    SessionUserImpersonation impersonate(/*requireInService=*/true);
+    if (!impersonate.ok) {
+        return fail(403, impersonate.error.empty() ? "Active user session unavailable." : impersonate.error.c_str());
+    }
+    std::wstring parentCanon;
+    if (!canonicalizeRealDirectory(utf8ToWide(rawParentPath), parentCanon)) {
+        return fail(400, "Invalid parent folder.");
+    }
+    std::wstring target = fs::join(parentCanon, utf8ToWide(trimmed));
+    if (!CreateDirectoryW(target.c_str(), nullptr)) {
+        const DWORD lastErr = GetLastError();
+        if (lastErr == ERROR_ALREADY_EXISTS) return fail(409, "A folder or file with that name already exists.");
+        if (lastErr == ERROR_ACCESS_DENIED) return fail(403, "Access denied.");
+        return fail(500, "Could not create folder.");
+    }
+    outPath = wideToUtf8(target);
+    outName = trimmed;
+    return true;
+}
+
 std::optional<Transfer::DownloadEntry> Transfer::lookupDownload(const std::string& token) const {
     std::lock_guard lock(mutex_);
     for (const auto& [key, entry] : downloads_) {
@@ -1062,7 +1288,7 @@ std::optional<std::string> Transfer::pollClipboard() {
                         if (fs::isRegularFile(pathBuf) && fs::fileSize(pathBuf, sz) && sz > 0) {
                             std::string token = randomToken();
                             std::string name = wideToUtf8(fs::filename(pathBuf));
-                            if (downloads_.size() >= 8) downloads_.erase(downloads_.begin());
+                            if (downloads_.size() >= 64) downloads_.erase(downloads_.begin());
                             downloads_.emplace_back(token, DownloadEntry{pathBuf, name});
                             auto doc = MutJsonDoc::object();
                             doc.root().set("type", "clipboard-file")

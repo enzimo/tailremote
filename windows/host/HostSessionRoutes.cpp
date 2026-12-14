@@ -482,6 +482,71 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                   .set("size", bytes);
         reply(res, doc);
     });
+    srv.Get("/api/files/list", [&](const Req& r, Res& res){
+        std::string reqPath = r.get_param_value("path");
+        const bool showHidden = r.get_param_value("showHidden") == "1" || r.get_param_value("showHidden") == "true";
+        Transfer::BrowseListing listing;
+        std::string listErr;
+        int listStatus = 500;
+        if (!transfer.listDirectory(reqPath, showHidden, listing, &listErr, &listStatus)) {
+            return replyError(res, listErr.empty() ? "Could not list directory." : listErr, listStatus);
+        }
+        auto doc = MutJsonDoc::object();
+        auto root = doc.root();
+        root.set("path", listing.path)
+            .set("parent", listing.parent)
+            .set("sep", "\\")
+            .set("writable", listing.writable)
+            .set("truncated", listing.truncated);
+        auto rootsArr = root.addArr("roots");
+        for (const auto& rt : listing.roots) {
+            auto obj = rootsArr.pushObj();
+            obj.set("name", rt.name).set("path", rt.path).set("kind", rt.kind);
+        }
+        auto entriesArr = root.addArr("entries");
+        for (const auto& e : listing.entries) {
+            auto obj = entriesArr.pushObj();
+            obj.set("name", e.name)
+               .set("path", e.path)
+               .set("isDir", e.isDir)
+               .set("size", e.size)
+               .set("modifiedMs", e.modifiedMs);
+        }
+        reply(res, doc);
+    });
+    srv.Post("/api/files/prepare-download", [&](const Req& r, Res& res){
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject() || !bodyDoc.root()["path"].isString()) {
+            return replyError(res, "Expected JSON body with file path.", 400);
+        }
+        Transfer::PreparedDownload prepared;
+        std::string dlErr;
+        int dlStatus = 500;
+        if (!transfer.prepareDownload(bodyDoc.root().str("path"), prepared, &dlErr, &dlStatus)) {
+            return replyError(res, dlErr.empty() ? "Could not prepare file download." : dlErr, dlStatus);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("token", prepared.token)
+                  .set("name", prepared.name)
+                  .set("size", prepared.size);
+        reply(res, doc);
+    });
+    srv.Post("/api/files/mkdir", [&](const Req& r, Res& res){
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject() ||
+            !bodyDoc.root()["path"].isString() || !bodyDoc.root()["name"].isString()) {
+            return replyError(res, "Expected JSON body with path and name.", 400);
+        }
+        std::string createdPath, createdName, mkErr;
+        int mkStatus = 500;
+        if (!transfer.createBrowseDirectory(bodyDoc.root().str("path"), bodyDoc.root().str("name"),
+                                            createdPath, createdName, &mkErr, &mkStatus)) {
+            return replyError(res, mkErr.empty() ? "Could not create folder." : mkErr, mkStatus);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("path", createdPath).set("name", createdName);
+        reply(res, doc);
+    });
     srv.Get("/api/files/download", [&](const Req& r, Res& res){
         auto token = r.get_param_value("token");
         auto entry = token.empty() ? std::nullopt : transfer.lookupDownload(token);

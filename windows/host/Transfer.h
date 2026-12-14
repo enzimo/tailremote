@@ -26,6 +26,35 @@ public:
         std::wstring folderLeaseKey;
     };
 
+    struct BrowseRoot {
+        std::string name;
+        std::string path;
+        std::string kind;
+    };
+
+    struct BrowseEntry {
+        std::string name;
+        std::string path;
+        bool isDir = false;
+        uint64_t size = 0;
+        uint64_t modifiedMs = 0;
+    };
+
+    struct BrowseListing {
+        std::string path;
+        std::string parent;
+        bool writable = false;
+        bool truncated = false;
+        std::vector<BrowseRoot> roots;
+        std::vector<BrowseEntry> entries;
+    };
+
+    struct PreparedDownload {
+        std::string token;
+        std::string name;
+        uint64_t size = 0;
+    };
+
     // A fixture directory isolates uploads and supplies a known download without clipboard writes.
     explicit Transfer(const std::wstring& fixtureDirectory = {});
     void syncSequence();
@@ -35,6 +64,13 @@ public:
     bool setClipboardFiles(const std::vector<std::string>& filenames, std::string* err = nullptr);
     bool registerProbedFolder(const std::string& utf8Path) const;
     void releaseProbedFolderLease(const std::wstring& leaseKey) const;
+    bool listDirectory(const std::string& rawPath, bool showHidden, BrowseListing& out,
+                       std::string* err = nullptr, int* httpStatus = nullptr) const;
+    bool prepareDownload(const std::string& rawPath, PreparedDownload& out,
+                         std::string* err = nullptr, int* httpStatus = nullptr);
+    bool createBrowseDirectory(const std::string& rawParentPath, const std::string& rawName,
+                               std::string& outPath, std::string& outName,
+                               std::string* err = nullptr, int* httpStatus = nullptr) const;
     bool createUploadFile(const std::string& rawFilename, const std::string& destination,
                           UploadFile& out, std::string* err = nullptr,
                           const std::string& rawRelativePath = {},

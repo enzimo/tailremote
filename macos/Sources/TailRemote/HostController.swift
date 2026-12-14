@@ -380,6 +380,22 @@ final class HostController {
                     transfer.registerProbedFolder(folderPath)
                 }
                 response = probed.jsonObject
+            case ("GET", "/api/files/list"):
+                let showHidden = req.query["showHidden"] == "1" || req.query["showHidden"] == "true"
+                response = try transfer.listDirectory(rawPath: req.query["path"], showHidden: showHidden)
+            case ("POST", "/api/files/prepare-download"):
+                let payload = try JSONObject.decode(req.body)
+                guard let path = payload["path"] as? String else {
+                    throw PlatformError("Expected JSON body with file path.", status: 400)
+                }
+                response = try transfer.prepareDownload(rawPath: path)
+            case ("POST", "/api/files/mkdir"):
+                let payload = try JSONObject.decode(req.body)
+                guard let path = payload["path"] as? String,
+                      let name = payload["name"] as? String else {
+                    throw PlatformError("Expected JSON body with path and name.", status: 400)
+                }
+                response = try transfer.createBrowseDirectory(rawParentPath: path, rawName: name)
             case ("GET", "/api/clipboard"):
                 response = ["text": transfer.clipboardText()]
             case ("POST", "/api/clipboard"):

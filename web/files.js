@@ -1,0 +1,722 @@
+import { api } from './api.js';
+
+function formatBytes(n) {
+  const num = Number(n) || 0;
+  if (num < 1024) return `${num} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = num / 1024;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u++;
+  }
+  return `${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)} ${units[u]}`;
+}
+
+function formatDate(ms) {
+  if (!ms) return '';
+  try {
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function svgIcon(paths, size = 15) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const ICON_FOLDER = ['M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z'];
+const ICON_FILE = ['M4 2.25h5.25L12.5 5.5v8.25a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V3.25a1 1 0 0 1 1-1Z', 'M9.25 2.25V5.5h3.25'];
+const ICON_DOWNLOAD = ['M8 2.5v7.5', 'M5 7.5 8 10.5 11 7.5', 'M2.75 13h10.5'];
+const ICON_COPY = ['M5.5 5.5h7v8h-7z', 'M3.5 10.5h-1v-8h7v1'];
+
+function splitBreadcrumbs(fullPath, sep) {
+  if (!fullPath) return [];
+  if (sep === '\\') {
+    const m = fullPath.match(/^([A-Za-z]:\\)(.*)$/);
+    if (m) {
+      const root = m[1];
+      const rest = m[2].split('\\').filter(Boolean);
+      const out = [{ label: root, path: root }];
+      let acc = root;
+      for (const seg of rest) {
+        acc = acc.endsWith('\\') ? acc + seg : acc + '\\' + seg;
+        out.push({ label: seg, path: acc });
+      }
+      return out;
+    }
+    return [{ label: fullPath, path: fullPath }];
+  }
+  const parts = fullPath.split('/').filter(Boolean);
+  const out = [{ label: '/', path: '/' }];
+  let acc = '';
+  for (const seg of parts) {
+    acc += '/' + seg;
+    out.push({ label: seg, path: acc });
+  }
+  return out;
+}
+
+function leafOf(path, sep) {
+  if (!path) return 'folder';
+  const trimmed = path.length > 1 && path.endsWith(sep) ? path.slice(0, -1) : path;
+  const idx = trimmed.lastIndexOf(sep);
+  return idx >= 0 ? trimmed.slice(idx + 1) || path : trimmed;
+}
+
+export function installFileBrowser({
+  button,
+  modal,
+  stage,
+  getHost,
+  transfer,
+  closeOtherPanels,
+  onOpenChange,
+}) {
+  const titleEl = modal.querySelector('#filesTitle');
+  const rootsEl = modal.querySelector('#filesRoots');
+  const upBtn = modal.querySelector('#filesUp');
+  const breadcrumbsEl = modal.querySelector('#filesBreadcrumbs');
+  const pathForm = modal.querySelector('#filesPathForm');
+  const pathInput = modal.querySelector('#filesPathInput');
+  const editPathBtn = modal.querySelector('#filesEditPath');
+  const refreshBtn = modal.querySelector('#filesRefresh');
+  const hiddenToggle = modal.querySelector('#filesShowHidden');
+  const closeBtn = modal.querySelector('#filesClose');
+  const uploadFilesBtn = modal.querySelector('#filesUploadBtn');
+  const uploadFolderBtn = modal.querySelector('#filesUploadFolderBtn');
+  const uploadFilesInput = modal.querySelector('#filesUploadInput');
+  const uploadFolderInput = modal.querySelector('#filesUploadFolderInput');
+  const mkdirBtn = modal.querySelector('#filesMkdirBtn');
+  const mkdirForm = modal.querySelector('#filesMkdirForm');
+  const mkdirInput = modal.querySelector('#filesMkdirInput');
+  const mkdirCancel = modal.querySelector('#filesMkdirCancel');
+  const downloadSelBtn = modal.querySelector('#filesDownloadSelBtn');
+  const filterInput = modal.querySelector('#filesFilterInput');
+  const selectAllInput = modal.querySelector('#filesSelectAll');
+  const tbodyEl = modal.querySelector('#filesBody');
+  const emptyEl = modal.querySelector('#filesEmpty');
+  const statusEl = modal.querySelector('#filesStatus');
+  const dropOverlay = modal.querySelector('#filesDropOverlay');
+  const dropLabel = modal.querySelector('#filesDropLabel');
+
+  let open = false;
+  let currentPath = '';
+  let parentPath = '';
+  let sep = '/';
+  let writable = false;
+  let truncated = false;
+  let roots = [];
+  let entries = [];
+  let selected = new Set();
+  let showHidden = false;
+  let filterText = '';
+  let loading = false;
+  let busyDownload = false;
+  let lastListedAt = 0;
+  let listSeq = 0;
+  let dragDepth = 0;
+
+  function isOpen() {
+    return open;
+  }
+
+  function setStatus(text, isError = false) {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('is-error', isError);
+  }
+
+  function updateSelectionControls() {
+    const visible = visibleEntries();
+    const visibleSelectedCount = visible.reduce((n, e) => n + (selected.has(e.path) ? 1 : 0), 0);
+    selectAllInput.checked = visible.length > 0 && visibleSelectedCount === visible.length;
+    selectAllInput.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < visible.length;
+    const totalSel = selected.size;
+    downloadSelBtn.disabled = totalSel === 0 || busyDownload;
+    downloadSelBtn.textContent = totalSel > 0 ? `Download (${totalSel})` : 'Download selected';
+  }
+
+  function visibleEntries() {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((e) => e.name.toLowerCase().includes(q));
+  }
+
+  function renderRoots() {
+    const frag = document.createDocumentFragment();
+    const curLower = sep === '\\' ? currentPath.toLowerCase() : currentPath;
+    for (const r of roots) {
+      const btn = el('button', r.name, 'filesRootPill');
+      btn.type = 'button';
+      const rLower = sep === '\\' ? r.path.toLowerCase() : r.path;
+      const active = curLower === rLower;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.title = r.path;
+      btn.onclick = () => { void loadDirectory(r.path); };
+      frag.append(btn);
+    }
+    rootsEl.replaceChildren(frag);
+  }
+
+  function renderBreadcrumbs() {
+    const crumbs = splitBreadcrumbs(currentPath, sep);
+    const frag = document.createDocumentFragment();
+    crumbs.forEach((c, idx) => {
+      if (idx > 0) {
+        frag.append(el('span', '›', 'filesCrumbSep'));
+      }
+      const btn = el('button', c.label, 'filesCrumb');
+      btn.type = 'button';
+      if (idx === crumbs.length - 1) btn.classList.add('current');
+      btn.title = c.path;
+      btn.onclick = () => { void loadDirectory(c.path); };
+      frag.append(btn);
+    });
+    breadcrumbsEl.replaceChildren(frag);
+    upBtn.disabled = !parentPath || loading;
+    pathInput.value = currentPath;
+    dropLabel.textContent = `Drop files or folders to upload to "${leafOf(currentPath, sep)}"`;
+    uploadFilesBtn.disabled = !writable || !currentPath;
+    uploadFolderBtn.disabled = !writable || !currentPath;
+    mkdirBtn.disabled = !writable || !currentPath;
+  }
+
+  function renderEntries() {
+    const list = visibleEntries();
+    const frag = document.createDocumentFragment();
+    for (const entry of list) {
+      const tr = document.createElement('tr');
+      tr.className = entry.isDir ? 'filesRow is-dir' : 'filesRow';
+      if (selected.has(entry.path)) tr.classList.add('is-selected');
+
+      const tdSel = document.createElement('td');
+      tdSel.className = 'filesColCheck';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selected.has(entry.path);
+      cb.setAttribute('aria-label', `Select ${entry.name}`);
+      cb.onchange = () => {
+        if (cb.checked) selected.add(entry.path);
+        else selected.delete(entry.path);
+        tr.classList.toggle('is-selected', cb.checked);
+        updateSelectionControls();
+      };
+      tdSel.append(cb);
+
+      const tdName = document.createElement('td');
+      tdName.className = 'filesColName';
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'filesNameBtn';
+      nameBtn.title = entry.path;
+      nameBtn.append(svgIcon(entry.isDir ? ICON_FOLDER : ICON_FILE, 15));
+      nameBtn.append(el('span', entry.name, 'filesNameText'));
+      nameBtn.onclick = () => {
+        if (entry.isDir) {
+          void loadDirectory(entry.path);
+        } else {
+          void downloadSingleFile(entry);
+        }
+      };
+      tdName.append(nameBtn);
+
+      const tdSize = el('td', entry.isDir ? '—' : formatBytes(entry.size), 'filesColSize');
+      const tdMod = el('td', formatDate(entry.modifiedMs), 'filesColMod');
+
+      const tdAct = document.createElement('td');
+      tdAct.className = 'filesColActions';
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'filesRowBtn';
+      dlBtn.title = entry.isDir ? `Download folder "${entry.name}"` : `Download "${entry.name}"`;
+      dlBtn.setAttribute('aria-label', dlBtn.title);
+      dlBtn.append(svgIcon(ICON_DOWNLOAD, 14));
+      dlBtn.onclick = () => {
+        if (entry.isDir) {
+          void downloadEntries([entry]);
+        } else {
+          void downloadSingleFile(entry);
+        }
+      };
+
+      const cpBtn = document.createElement('button');
+      cpBtn.type = 'button';
+      cpBtn.className = 'filesRowBtn';
+      cpBtn.title = 'Copy remote path';
+      cpBtn.setAttribute('aria-label', `Copy path for ${entry.name}`);
+      cpBtn.append(svgIcon(ICON_COPY, 14));
+      cpBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(entry.path);
+          transfer.showToast(`Copied path: ${entry.name}`, 2000);
+        } catch {
+          setStatus(entry.path);
+        }
+      };
+      tdAct.append(dlBtn, cpBtn);
+
+      tr.append(tdSel, tdName, tdSize, tdMod, tdAct);
+      frag.append(tr);
+    }
+    tbodyEl.replaceChildren(frag);
+    emptyEl.hidden = list.length > 0 || loading;
+    emptyEl.textContent = filterText.trim()
+      ? 'No files match this filter.'
+      : 'This folder is empty.';
+    updateSelectionControls();
+
+    if (!busyDownload && !loading) {
+      const parts = [`${list.length} item${list.length === 1 ? '' : 's'}`];
+      if (truncated) parts.push('showing first 5,000');
+      if (!writable) parts.push('read-only folder');
+      setStatus(parts.join(' · '));
+    }
+  }
+
+  async function loadDirectory(targetPath = '') {
+    const seq = ++listSeq;
+    loading = true;
+    selected.clear();
+    updateSelectionControls();
+    setStatus('Loading…');
+    try {
+      const qs = new URLSearchParams();
+      if (targetPath) qs.set('path', targetPath);
+      if (showHidden) qs.set('showHidden', '1');
+      const data = await api('/api/files/list' + (qs.toString() ? '?' + qs.toString() : ''));
+      if (seq !== listSeq) return false;
+      currentPath = data.path || '';
+      parentPath = data.parent || '';
+      sep = data.sep || '/';
+      writable = Boolean(data.writable);
+      truncated = Boolean(data.truncated);
+      roots = Array.isArray(data.roots) ? data.roots : [];
+      entries = Array.isArray(data.entries) ? data.entries : [];
+      lastListedAt = Date.now();
+      loading = false;
+      pathForm.hidden = true;
+      breadcrumbsEl.hidden = false;
+      renderRoots();
+      renderBreadcrumbs();
+      renderEntries();
+      return true;
+    } catch (err) {
+      if (seq !== listSeq) return false;
+      loading = false;
+      setStatus(err?.message || 'Could not load folder.', true);
+      return false;
+    }
+  }
+
+  async function ensureFreshFolderLease() {
+    if (!currentPath) return false;
+    if (Date.now() - lastListedAt < 8 * 60 * 1000) return true;
+    return loadDirectory(currentPath);
+  }
+
+  function triggerBrowserDownload(token, name) {
+    const a = document.createElement('a');
+    a.href = '/api/files/download?token=' + encodeURIComponent(token);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
+  async function downloadSingleFile(entry) {
+    if (busyDownload) return;
+    busyDownload = true;
+    updateSelectionControls();
+    setStatus(`Preparing ${entry.name}…`);
+    try {
+      const prep = await api('/api/files/prepare-download', 'POST', { path: entry.path });
+      triggerBrowserDownload(prep.token, prep.name || entry.name);
+      transfer.showToast(`Downloading ${prep.name || entry.name} (${formatBytes(prep.size)})`, 2500);
+    } catch (err) {
+      setStatus(err?.message || 'Download failed.', true);
+    } finally {
+      busyDownload = false;
+      updateSelectionControls();
+      renderEntries();
+    }
+  }
+
+  async function collectRemoteTree(targetEntries) {
+    const files = [];
+    const dirs = [];
+    const MAX_FILES = 2000;
+    const MAX_DEPTH = 16;
+
+    async function walk(dirPath, relPrefix, depth) {
+      if (depth > MAX_DEPTH || files.length >= MAX_FILES) return;
+      const qs = new URLSearchParams({ path: dirPath });
+      if (showHidden) qs.set('showHidden', '1');
+      const data = await api('/api/files/list?' + qs.toString());
+      const list = Array.isArray(data.entries) ? data.entries : [];
+      for (const item of list) {
+        if (files.length >= MAX_FILES) break;
+        const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+        if (item.isDir) {
+          dirs.push(rel);
+          await walk(item.path, rel, depth + 1);
+        } else {
+          files.push({ path: item.path, name: item.name, relPath: rel, size: item.size || 0 });
+        }
+      }
+    }
+
+    for (const e of targetEntries) {
+      if (e.isDir) {
+        dirs.push(e.name);
+        await walk(e.path, e.name, 1);
+      } else {
+        files.push({ path: e.path, name: e.name, relPath: e.name, size: e.size || 0 });
+      }
+    }
+    return { files, dirs };
+  }
+
+  async function ensureSubdirHandle(rootHandle, segments) {
+    let dir = rootHandle;
+    for (const seg of segments) {
+      if (!seg) continue;
+      dir = await dir.getDirectoryHandle(seg, { create: true });
+    }
+    return dir;
+  }
+
+  async function downloadEntries(targetEntries) {
+    if (!targetEntries.length || busyDownload) return;
+    if (targetEntries.length === 1 && !targetEntries[0].isDir) {
+      await downloadSingleFile(targetEntries[0]);
+      return;
+    }
+
+    busyDownload = true;
+    updateSelectionControls();
+    try {
+      const hasFolder = targetEntries.some((e) => e.isDir);
+      const canPickDir = typeof window.showDirectoryPicker === 'function';
+      let dirHandle = null;
+
+      if (canPickDir) {
+        try {
+          dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (err) {
+          if (err?.name === 'AbortError') {
+            setStatus('Download cancelled.');
+            return;
+          }
+          dirHandle = null;
+        }
+      }
+
+      setStatus(hasFolder ? 'Scanning remote folders…' : 'Preparing files…');
+      const { files, dirs } = await collectRemoteTree(targetEntries);
+      if (files.length === 0 && dirs.length === 0) {
+        setStatus('Nothing to download (empty folder).');
+        return;
+      }
+
+      if (dirHandle) {
+        for (const d of dirs) {
+          await ensureSubdirHandle(dirHandle, d.split('/'));
+        }
+        let totalDoneBytes = 0;
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          setStatus(`Downloading ${i + 1}/${files.length}: ${f.name} (${formatBytes(totalDoneBytes)})…`);
+          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path });
+          const resp = await fetch('/api/files/download?token=' + encodeURIComponent(prep.token), {
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          if (!resp.ok) throw new Error(`Failed to download ${f.name} (HTTP ${resp.status})`);
+          const segs = f.relPath.split('/');
+          const leaf = segs.pop();
+          const parentDir = await ensureSubdirHandle(dirHandle, segs);
+          const fh = await parentDir.getFileHandle(leaf, { create: true });
+          const writableStream = await fh.createWritable();
+          if (resp.body) {
+            await resp.body.pipeTo(writableStream);
+          } else {
+            const blob = await resp.blob();
+            await writableStream.write(blob);
+            await writableStream.close();
+          }
+          totalDoneBytes += f.size || 0;
+        }
+        transfer.showToast(`Saved ${files.length} file${files.length === 1 ? '' : 's'} (${formatBytes(totalDoneBytes)})`, 3000);
+        setStatus(`Saved ${files.length} file${files.length === 1 ? '' : 's'} to ${dirHandle.name}.`);
+      } else {
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          setStatus(`Downloading ${i + 1}/${files.length}: ${f.name}…`);
+          const prep = await api('/api/files/prepare-download', 'POST', { path: f.path });
+          triggerBrowserDownload(prep.token, prep.name || f.name);
+          if (i + 1 < files.length) {
+            await new Promise((r) => setTimeout(r, 180));
+          }
+        }
+        transfer.showToast(`Started ${files.length} download${files.length === 1 ? '' : 's'}`, 2500);
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Download failed.', true);
+    } finally {
+      busyDownload = false;
+      updateSelectionControls();
+    }
+  }
+
+  async function startUploadFromFileList(fileList, isFolderPicker) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (!writable || !currentPath) {
+      setStatus('This folder is not writable.', true);
+      return;
+    }
+    const ok = await ensureFreshFolderLease();
+    if (!ok) return;
+
+    const topSet = new Set();
+    const items = files.map((file) => {
+      const rel = isFolderPicker && file.webkitRelativePath
+        ? file.webkitRelativePath.replace(/\\/g, '/').replace(/^\/+/, '')
+        : '';
+      topSet.add(rel ? rel.split('/')[0] : file.name);
+      return {
+        file,
+        isDir: false,
+        name: file.name,
+        relPath: rel,
+        size: file.size || 0,
+        status: 'pending',
+        uploadedBytes: 0,
+      };
+    });
+    const dest = currentPath;
+    transfer.uploadToFolder(items, Array.from(topSet), dest, leafOf(dest, sep), (succeeded) => {
+      if (succeeded && open && currentPath === dest) {
+        void loadDirectory(currentPath);
+      }
+    });
+  }
+
+  function openBrowser() {
+    if (open) return;
+    closeOtherPanels?.();
+    open = true;
+    modal.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    const hostName = getHost()?.name || 'Host';
+    titleEl.textContent = `${hostName} · Files`;
+    onOpenChange?.(true);
+    if (!currentPath) {
+      void loadDirectory('');
+    } else {
+      void loadDirectory(currentPath);
+    }
+  }
+
+  function closeBrowser() {
+    if (!open) return;
+    open = false;
+    modal.hidden = true;
+    mkdirForm.hidden = true;
+    pathForm.hidden = true;
+    breadcrumbsEl.hidden = false;
+    dropOverlay.hidden = true;
+    dragDepth = 0;
+    button.setAttribute('aria-expanded', 'false');
+    onOpenChange?.(false);
+    stage.focus({ preventScroll: true });
+  }
+
+  button.onclick = () => {
+    if (open) closeBrowser();
+    else openBrowser();
+  };
+  closeBtn.onclick = closeBrowser;
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeBrowser();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (open && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!mkdirForm.hidden) {
+        mkdirForm.hidden = true;
+      } else if (!pathForm.hidden) {
+        pathForm.hidden = true;
+        breadcrumbsEl.hidden = false;
+      } else {
+        closeBrowser();
+      }
+    }
+  });
+
+  upBtn.onclick = () => {
+    if (parentPath) void loadDirectory(parentPath);
+  };
+  refreshBtn.onclick = () => { void loadDirectory(currentPath); };
+  hiddenToggle.onchange = () => {
+    showHidden = hiddenToggle.checked;
+    void loadDirectory(currentPath);
+  };
+  editPathBtn.onclick = () => {
+    const showForm = pathForm.hidden;
+    pathForm.hidden = !showForm;
+    breadcrumbsEl.hidden = showForm;
+    if (showForm) {
+      pathInput.value = currentPath;
+      pathInput.focus();
+      pathInput.select();
+    }
+  };
+  pathForm.onsubmit = (e) => {
+    e.preventDefault();
+    const next = pathInput.value.trim();
+    if (next) void loadDirectory(next);
+  };
+
+  uploadFilesBtn.onclick = () => {
+    uploadFilesInput.value = '';
+    uploadFilesInput.click();
+  };
+  uploadFilesInput.onchange = () => { void startUploadFromFileList(uploadFilesInput.files, false); };
+
+  uploadFolderBtn.onclick = () => {
+    uploadFolderInput.value = '';
+    uploadFolderInput.click();
+  };
+  uploadFolderInput.onchange = () => { void startUploadFromFileList(uploadFolderInput.files, true); };
+
+  mkdirBtn.onclick = () => {
+    mkdirForm.hidden = !mkdirForm.hidden;
+    if (!mkdirForm.hidden) {
+      mkdirInput.value = '';
+      mkdirInput.focus();
+    }
+  };
+  mkdirCancel.onclick = () => { mkdirForm.hidden = true; };
+  mkdirForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = mkdirInput.value.trim();
+    if (!name || !currentPath) return;
+    try {
+      await api('/api/files/mkdir', 'POST', { path: currentPath, name });
+      mkdirForm.hidden = true;
+      mkdirInput.value = '';
+      transfer.showToast(`Created folder "${name}"`, 2000);
+      await loadDirectory(currentPath);
+    } catch (err) {
+      setStatus(err?.message || 'Could not create folder.', true);
+    }
+  };
+
+  downloadSelBtn.onclick = () => {
+    const chosen = entries.filter((e) => selected.has(e.path));
+    void downloadEntries(chosen);
+  };
+  filterInput.oninput = () => {
+    filterText = filterInput.value;
+    renderEntries();
+  };
+  selectAllInput.onchange = () => {
+    const visible = visibleEntries();
+    if (selectAllInput.checked) {
+      for (const e of visible) selected.add(e.path);
+    } else {
+      for (const e of visible) selected.delete(e.path);
+    }
+    renderEntries();
+  };
+
+  // Drag & drop directly onto the Files modal uploads straight into currentPath.
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  modal.addEventListener('dragenter', (e) => {
+    if (!open || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth++;
+    if (writable) dropOverlay.hidden = false;
+  });
+  modal.addEventListener('dragover', (e) => {
+    if (!open || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = writable ? 'copy' : 'none';
+  });
+  modal.addEventListener('dragleave', (e) => {
+    if (!open || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropOverlay.hidden = true;
+  });
+  modal.addEventListener('drop', async (e) => {
+    if (!open || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepth = 0;
+    dropOverlay.hidden = true;
+    if (!writable || !currentPath) {
+      setStatus('This folder is read-only.', true);
+      return;
+    }
+    const entriesList = [];
+    for (const item of Array.from(e.dataTransfer?.items || [])) {
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) entriesList.push(entry);
+    }
+    const fallbackFiles = Array.from(e.dataTransfer?.files || []);
+    const ok = await ensureFreshFolderLease();
+    if (!ok) return;
+    const { items, topLevelNames } = await transfer.collectDroppedItems(entriesList, fallbackFiles);
+    if (!items.length) return;
+    const dest = currentPath;
+    transfer.uploadToFolder(items, topLevelNames, dest, leafOf(dest, sep), (succeeded) => {
+      if (succeeded && open && currentPath === dest) {
+        void loadDirectory(currentPath);
+      }
+    });
+  });
+
+  return {
+    open: openBrowser,
+    close: closeBrowser,
+    isOpen,
+  };
+}

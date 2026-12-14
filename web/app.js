@@ -5,6 +5,7 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
+import { installFileBrowser } from './files.js';
 import {
   $,
   clearCompletedUpdateVersion,
@@ -87,7 +88,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer;
+  let host, display, prefs, input, panels, transfer, filesBrowser;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -268,17 +269,17 @@ function startViewer() {
   }
   function collapse() {
     clearTimeout(hideTimer);
-    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || !$('connection').hidden) return;
+    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || filesBrowser?.isOpen() || !$('connection').hidden) return;
     toolbar.classList.add('collapsed');
     $('revealBar').classList.add('visible');
   }
   function scheduleHide(delay = 2400) {
     clearTimeout(hideTimer);
-    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || !$('connection').hidden) return;
+    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || filesBrowser?.isOpen() || !$('connection').hidden) return;
     const baseMs = typeof delay === 'number' ? delay : 2400;
     const waitMs = Math.max(baseMs, initialHideUntil - performance.now());
     hideTimer = setTimeout(() => {
-      if (toolbarPinned || toolbar.matches(':focus-within') || panel.open) return;
+      if (toolbarPinned || toolbar.matches(':focus-within') || panel.open || filesBrowser?.isOpen()) return;
       collapse();
     }, waitMs);
   }
@@ -287,6 +288,7 @@ function startViewer() {
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
+    filesBrowser?.close();
     stopSession();
     display = null;
     syncCursorBaked();
@@ -542,14 +544,14 @@ function startViewer() {
   toolbar.onpointerenter = () => clearTimeout(hideTimer);
   toolbar.onpointerleave = () => scheduleHide();
   toolbar.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !panel.open) {
+    if (e.key === 'Escape' && !panel.open && !filesBrowser?.isOpen()) {
       e.preventDefault();
       stage.focus({ preventScroll: true });
       collapse();
     }
   });
   stage.addEventListener('pointerdown', () => {
-    if (!toolbar.classList.contains('collapsed') && !panel.open) collapse();
+    if (!toolbar.classList.contains('collapsed') && !panel.open && !filesBrowser?.isOpen()) collapse();
   });
 
   const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => (
@@ -603,6 +605,18 @@ function startViewer() {
     clearHideTimer: () => clearTimeout(hideTimer),
     onHostUpdate: receiveHostUpdate,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
+  });
+  filesBrowser = installFileBrowser({
+    button: $('filesButton'),
+    modal: $('filesModal'),
+    stage,
+    getHost,
+    transfer,
+    closeOtherPanels: () => { if (panel.open) panels.closePanel(); },
+    onOpenChange: (isOpen) => {
+      if (isOpen) clearTimeout(hideTimer);
+      else scheduleHide();
+    },
   });
   const { refreshTouchMode } = installMobileUI({
     touchViewer,

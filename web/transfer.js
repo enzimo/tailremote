@@ -693,6 +693,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       job.status = 'error';
       job.showInQueue = true;
       scheduleRenderQueue();
+      if (typeof job.onDone === 'function') job.onDone(false, job);
       return;
     }
 
@@ -707,6 +708,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       scheduleRenderQueue();
       job.dismissTimer = setTimeout(() => removeJob(job), DONE_AUTO_DISMISS_MS);
     }
+    if (typeof job.onDone === 'function') job.onDone(true, job);
   }
 
   function pickNextPendingItem() {
@@ -793,7 +795,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     }
   }
 
-  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null } = {}) {
+  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null, onDone = null } = {}) {
     const totalBytes = items.reduce((sum, it) => sum + it.size, 0);
     const now = performance.now();
     const isLargeOrMany = totalBytes >= TINY_JOB_MAX_BYTES || items.length >= TINY_JOB_MAX_FILES;
@@ -805,6 +807,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       destPath,
       targetLabel,
       autoPaste,
+      onDone,
       pasted: false,
       items,
       topLevelNames,
@@ -1549,10 +1552,17 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     snapshotLocalForRemoteOwnership(++remoteClipboardVersion);
   }
 
+  function uploadToFolder(items, topLevelNames, destPath, targetLabel, onDone) {
+    if (!items || items.length === 0 || !destPath) return;
+    enqueueDropJob(items, topLevelNames, 'folder', { destPath, targetLabel, onDone });
+  }
+
   return {
     showToast: (text, durationMs) => showTransferToast(text, { autoHideMs: durationMs }),
     syncClipboardBeforePaste,
     noteRemoteClipboardAction,
     handleRemoteMessage,
+    uploadToFolder,
+    collectDroppedItems,
   };
 }

@@ -1972,3 +1972,354 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
     transition-delay: 0s !important;
   }
 }
+
+/* File browser modal */
+.filesModal {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.filesCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  height: min(680px, calc(100vh - 48px));
+  background: rgba(20, 20, 23, 0.96);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  user-select: none;
+}
+.filesHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.filesTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.filesTitleGroup h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filesHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.filesHiddenToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--faint);
+  cursor: pointer;
+}
+.filesIconBtn,
+.filesSmallBtn,
+.filesActionBtn,
+.filesRowBtn {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 5px 9px;
+}
+.filesIconBtn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+.filesActionBtn.primary,
+.filesSmallBtn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.filesActionBtn.primary:hover:not(:disabled),
+.filesSmallBtn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.filesRoots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.filesRootPill {
+  padding: 4px 10px;
+  font-size: 12.5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+}
+.filesRootPill[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.filesNavRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.filesBreadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.filesCrumb {
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--faint);
+}
+.filesCrumb:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+}
+.filesCrumb.current {
+  color: var(--ink);
+  font-weight: 600;
+}
+.filesCrumbSep {
+  color: #52525b;
+  font-size: 12px;
+}
+.filesPathForm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.filesPathForm input,
+.filesFilterInput,
+.filesMkdirForm input {
+  background: #0b0b0e;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.filesPathForm input {
+  flex: 1;
+  min-width: 0;
+}
+.filesActionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.filesActionGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.filesFilterInput {
+  width: 190px;
+}
+.filesMkdirForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: rgba(59, 130, 246, 0.08);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.filesMkdirForm input {
+  flex: 1;
+}
+.filesTableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.filesTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.filesTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  font-weight: 550;
+  font-size: 12px;
+  color: var(--faint);
+  background: #141417;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 10px;
+}
+.filesRow td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(39, 39, 42, 0.6);
+  vertical-align: middle;
+}
+.filesRow:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.filesRow.is-selected {
+  background: rgba(59, 130, 246, 0.12);
+}
+.filesColCheck {
+  width: 34px;
+  text-align: center;
+}
+.filesColName {
+  max-width: 0;
+  width: 54%;
+}
+.filesNameBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  text-align: left;
+  font-weight: 450;
+}
+.filesRow.is-dir .filesNameBtn {
+  font-weight: 550;
+  color: var(--accent-ink);
+}
+.filesNameBtn:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.filesNameBtn svg {
+  flex-shrink: 0;
+}
+.filesNameText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filesColSize {
+  width: 96px;
+  white-space: nowrap;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.filesColMod {
+  width: 165px;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.filesColActions {
+  width: 82px;
+  white-space: nowrap;
+  text-align: right;
+}
+.filesRowBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-left: 4px;
+}
+.filesEmpty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 14px;
+}
+.filesFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+.filesStatus.is-error {
+  color: #f87171;
+}
+.filesHint {
+  color: #71717a;
+}
+.filesDropOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 9, 11, 0.78);
+  padding: 24px;
+  pointer-events: none;
+}
+.filesDropBox {
+  border: 2px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-radius: 12px;
+  padding: 24px 32px;
+  font-weight: 600;
+  font-size: 15px;
+  text-align: center;
+}
+@media (max-width: 680px) {
+  .filesColMod,
+  .filesHint {
+    display: none;
+  }
+  .filesFilterInput {
+    width: 100%;
+  }
+}
