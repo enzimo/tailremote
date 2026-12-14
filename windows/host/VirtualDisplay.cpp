@@ -9,7 +9,6 @@
 #include <devguid.h>
 #include <newdev.h>
 #include <shellapi.h>
-#include "Json.h"
 #include <algorithm>
 #include <cctype>
 #include <cwchar>
@@ -32,30 +31,14 @@ std::wstring toLowerWide(std::wstring s) {
     return s;
 }
 
-bool isValidSha256Hex(const std::string& s) {
-    if (s.size() != 64) return false;
-    for (unsigned char c : s) if (!std::isxdigit(c)) return false;
-    return true;
-}
-
 DriverSpec pinnedSpec() {
     return {
         "26.12.3",
         {
-            "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip",
-            "https://dl.tailremote.com/drivers/vdd/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"
+            "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"
         },
         "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
     };
-}
-
-std::string driverPlatformKey() {
-    return "windows-x64-vdd";
-}
-
-bool httpGetString(const std::wstring& url, std::string& out, int timeoutMs) {
-    std::string err;
-    return tv::http::getString(url, out, err, L"TailRemote-VDD/1.0", nullptr, 2 * 1024 * 1024, timeoutMs, timeoutMs);
 }
 
 bool httpDownloadFile(const std::wstring& url, const std::wstring& dest, std::string& error) {
@@ -347,28 +330,8 @@ bool installRootMttVddDevice(const std::wstring& infPath) {
 } // namespace
 
 DriverSpec resolveDriverSpec() {
-    auto spec = pinnedSpec();
-    std::string body;
-    if (httpGetString(updater::kManifestUrl, body, 3000)) {
-        auto doc = JsonDoc::parse(body);
-        const auto key = driverPlatformKey();
-        if (auto d = doc["drivers"][key]; d.isObject()) {
-            std::vector<std::string> urls;
-            d["urls"].forEachArray([&](JsonVal u) {
-                if (u.isString()) {
-                    auto s = u.str();
-                    if (!s.empty()) urls.push_back(std::move(s));
-                }
-            });
-            std::string sha = d.str("sha256");
-            if (!urls.empty() && isValidSha256Hex(sha)) {
-                spec.version = d.str("version", spec.version);
-                spec.urls = std::move(urls);
-                spec.sha256 = toLowerAscii(std::move(sha));
-            }
-        }
-    }
-    return spec;
+    // Enzimo fork: never phone home to updates.tailremote.com or accept remote driver overrides.
+    return pinnedSpec();
 }
 
 bool isDriverInstalled() {

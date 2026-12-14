@@ -226,43 +226,9 @@ final class AppUpdater {
     }
 
     func install(release: UpdateRelease) {
-        activeTask?.cancel()
-        lastAvailableRelease = release
-        state = .downloading(version: release.version, progress: 0)
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                self.state = .downloading(version: release.version, progress: 0)
-                let zipURL = try await self.downloadWithFallback(urls: release.urls) { [weak self] progress in
-                    Task { @MainActor [weak self] in
-                        guard let self, case .downloading = self.state else { return }
-                        self.state = .downloading(version: release.version, progress: progress)
-                    }
-                }
-                defer { try? FileManager.default.removeItem(at: zipURL) }
-
-                self.state = .verifying
-                let staged = try await Task.detached(priority: .userInitiated) {
-                    try Self.verifyAndStageUpdate(zipURL: zipURL, expectedHex: release.sha256)
-                }.value
-                var helperLaunched = false
-                defer {
-                    if !helperLaunched { try? FileManager.default.removeItem(at: staged.stageDir) }
-                }
-
-                try Self.checkInstallWritable()
-                self.state = .installing
-                try Self.launchSwapHelper(newAppURL: staged.extractedApp, stageDir: staged.stageDir)
-                helperLaunched = true
-                try await Task.sleep(for: .milliseconds(150))
-                NSApp.terminate(nil)
-            } catch is CancellationError {
-                self.state = .available(release)
-            } catch {
-                self.state = .error(error.localizedDescription)
-                NSLog("TailRemote update install failed: %@", error.localizedDescription)
-            }
-        }
+        // Disabled in enzimo/tailremote fork (never download upstream binaries).
+        lastAvailableRelease = nil
+        state = .idle
     }
 
     // MARK: - Alerts
