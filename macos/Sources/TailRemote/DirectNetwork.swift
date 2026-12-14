@@ -249,11 +249,98 @@ enum SettingsStore {
         }
     }
 
-    static func update(at url: URL = defaultURL, _ mutate: (inout [String: Any]) -> Void) throws {
+    struct FileBookmark: Sendable, Equatable {
+        let name: String
+        let path: String
+
+        var dictionary: [String: Any] {
+            ["name": name, "path": path]
+        }
+    }
+
+    private static let maxFileBookmarks = 32
+
+    private static func normalizeBookmarkPath(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 2048 else { return nil }
+        for scalar in trimmed.unicodeScalars {
+            if scalar.value < 0x20 || scalar.value == 0x7F { return nil }
+        }
+        var p = trimmed
+        while p.count > 1 && p.hasSuffix("/") {
+            p.removeLast()
+        }
+        return p.isEmpty ? nil : p
+    }
+
+    private static func defaultBookmarkName(for path: String) -> String {
+        if path == "/" { return "/" }
+        let leaf = URL(fileURLWithPath: path).lastPathComponent
+        return leaf.isEmpty ? path : leaf
+    }
+
+    private static func decodeBookmarks(from root: [String: Any]) -> [FileBookmark] {
+        guard let rawList = root["fileBookmarks"] as? [[String: Any]] else { return [] }
+        var out: [FileBookmark] = []
+        var seen = Set<String>()
+        for item in rawList {
+            guard let rawPath = item["path"] as? String,
+                  let path = normalizeBookmarkPath(rawPath),
+                  !seen.contains(path) else { continue }
+            seen.insert(path)
+            let rawName = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = rawName.isEmpty ? defaultBookmarkName(for: path) : String(rawName.prefix(120))
+            out.append(FileBookmark(name: name, path: path))
+            if out.count >= maxFileBookmarks { break }
+        }
+        return out
+    }
+
+    static func loadFileBookmarks(from url: URL = defaultURL) -> [FileBookmark] {
+        decodeBookmarks(from: readDictionary(from: url))
+    }
+
+    static func addFileBookmark(path rawPath: String, name rawName: String?, to url: URL = defaultURL) throws -> [FileBookmark] {
+        guard let path = normalizeBookmarkPath(rawPath) else {
+            throw PlatformError("Invalid bookmark path.", status: 400)
+        }
+        let cleanedName = (rawName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = cleanedName.isEmpty ? defaultBookmarkName(for: path) : String(cleanedName.prefix(120))
+        var result: [FileBookmark] = []
+        try update(at: url) { root in
+            var list = decodeBookmarks(from: root)
+            if let idx = list.firstIndex(where: { $0.path == path }) {
+                list[idx] = FileBookmark(name: name, path: path)
+            } else {
+                guard list.count < maxFileBookmarks else {
+                    throw PlatformError("Bookmark limit reached (max 32).", status: 400)
+                }
+                list.append(FileBookmark(name: name, path: path))
+            }
+            root["fileBookmarks"] = list.map(\.dictionary)
+            result = list
+        }
+        return result
+    }
+
+    static func removeFileBookmark(path rawPath: String, from url: URL = defaultURL) throws -> [FileBookmark] {
+        guard let path = normalizeBookmarkPath(rawPath) else {
+            throw PlatformError("Expected bookmark path to remove.", status: 400)
+        }
+        var result: [FileBookmark] = []
+        try update(at: url) { root in
+            let list = decodeBookmarks(from: root).filter { $0.path != path }
+            root["fileBookmarks"] = list.map(\.dictionary)
+            result = list
+        }
+        return result
+    }
+
+    static func update(at url: URL = defaultURL, _ mutate: (inout [String: Any]) throws -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
         var root = readDictionaryUnlocked(from: url)
-        mutate(&root)
+        try mutate(&root)
         try writeDictionaryUnlocked(root, to: url)
     }
 

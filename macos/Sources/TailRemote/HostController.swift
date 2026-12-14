@@ -396,6 +396,27 @@ final class HostController {
                     throw PlatformError("Expected JSON body with path and name.", status: 400)
                 }
                 response = try transfer.createBrowseDirectory(rawParentPath: path, rawName: name)
+            case ("GET", "/api/files/bookmarks"):
+                let list = SettingsStore.loadFileBookmarks()
+                response = ["bookmarks": list.map(\.dictionary)]
+            case ("POST", "/api/files/bookmarks"):
+                let payload = try JSONObject.decode(req.body)
+                guard let path = payload["path"] as? String else {
+                    throw PlatformError("Expected JSON body with folder path.", status: 400)
+                }
+                let list = try SettingsStore.addFileBookmark(path: path, name: payload["name"] as? String)
+                response = ["bookmarks": list.map(\.dictionary)]
+            case ("DELETE", "/api/files/bookmarks"):
+                var targetPath = req.query["path"]
+                if (targetPath ?? "").isEmpty, !req.body.isEmpty,
+                   let payload = try? JSONObject.decode(req.body) {
+                    targetPath = payload["path"] as? String
+                }
+                guard let path = targetPath, !path.isEmpty else {
+                    throw PlatformError("Expected bookmark path to remove.", status: 400)
+                }
+                let list = try SettingsStore.removeFileBookmark(path: path)
+                response = ["bookmarks": list.map(\.dictionary)]
             case ("GET", "/api/clipboard"):
                 response = ["text": transfer.clipboardText()]
             case ("POST", "/api/clipboard"):

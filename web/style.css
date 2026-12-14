@@ -2104,6 +2104,83 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
+.filesRootsDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+.filesBookmarkChip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.filesBookmarkChip[data-active='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.filesBookmarkGo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px 4px 9px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  color: var(--ink);
+  border-radius: 0;
+}
+.filesBookmarkChip[data-active='true'] .filesBookmarkGo {
+  color: var(--accent-ink);
+}
+.filesBookmarkGo svg {
+  color: #fbbf24;
+  fill: #fbbf24;
+  flex-shrink: 0;
+}
+.filesBookmarkGo:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.filesBookmarkRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 7px 4px 3px;
+  border-radius: 0;
+}
+.filesBookmarkRemove:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+}
+.filesBookmarkToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+}
+.filesBookmarkToggle[aria-pressed='true'],
+.filesRowBtn.is-bookmarked {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+}
+.filesBookmarkToggle[aria-pressed='true'] svg,
+.filesRowBtn.is-bookmarked svg {
+  fill: #fbbf24;
+}
 .filesNavRow {
   display: flex;
   align-items: center;
@@ -2274,7 +2351,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
   font-size: 12.5px;
 }
 .filesColActions {
-  width: 82px;
+  width: 114px;
   white-space: nowrap;
   text-align: right;
 }

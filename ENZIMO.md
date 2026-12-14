@@ -19,6 +19,7 @@ Our patchset is intentionally kept minimal so periodic upstream syncs stay clean
    - Adds a **Files** button and file browser modal in the viewer toolbar with quick roots (Home, Desktop, Downloads, Documents, Drives/Volumes), breadcrumbs, path navigation, filter, hidden-files toggle, New Folder (`POST /api/files/mkdir`), single/multi-file and recursive folder downloads (`GET /api/files/list` + `POST /api/files/prepare-download` → streaming `GET /api/files/download`), and file/folder/drag-and-drop uploads directly into the currently browsed folder.
    - Clicking a file toggles row selection instead of auto-starting a download (downloads start only via the row Download button or Download selected).
    - Streams all downloads through the Transfer Queue with live progress/speed/ETA, instant cancellation (aborting the HTTP stream and cleaning up partial files), larger 256 KiB server I/O buffers (`TCP_NODELAY` + 1 MiB socket buffers on Windows, 2 MiB batched File System Access writes in the viewer), and an unthrottled transfer mode (`?fast=1` / `X-Unthrottled: 1`) so explicit File Browser transfers are not clamped to 512 KiB/s by the WebRTC congestion pacer during active remote sessions.
+   - Supports per-machine saved folder bookmarks (`GET`/`POST`/`DELETE /api/files/bookmarks`, persisted in each host's `settings.json` with `localStorage` fallback) shown as quick-jump star pills right alongside system roots, with 1-click bookmarking from the path bar or any folder row.
 
 ## Periodic Upstream Sync & Audit
 

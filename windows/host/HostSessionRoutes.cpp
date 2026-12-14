@@ -1,6 +1,7 @@
 #include "DropTargetProbe.h"
 #include "HostInternal.h"
 #include "Service.h"
+#include "SettingsStore.h"
 #include "WinFs.h"
 #include <objbase.h>
 #include <algorithm>
@@ -19,6 +20,88 @@ bool generateId(std::string& out, std::string* err = nullptr) {
     for (auto c : std::wstring_view(str).substr(1, 36)) out += char(c);
     return true;
 }
+struct FileBookmark {
+    std::string name;
+    std::string path;
+};
+
+constexpr size_t kMaxFileBookmarks = 32;
+
+std::string normalizeWinBookmarkPath(std::string raw) {
+    while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t')) raw.erase(raw.begin());
+    while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t')) raw.pop_back();
+    if (raw.empty() || raw.size() > 2048) return {};
+    for (unsigned char c : raw) {
+        if (c < 0x20 || c == 0x7F) return {};
+    }
+    for (char& c : raw) {
+        if (c == '/') c = '\\';
+    }
+    // Strip trailing backslashes except for drive roots like "C:\".
+    while (raw.size() > 3 && raw.back() == '\\') {
+        raw.pop_back();
+    }
+    if (raw.size() == 2 && std::isalpha(static_cast<unsigned char>(raw[0])) && raw[1] == ':') {
+        raw.push_back('\\');
+    }
+    return raw;
+}
+
+std::string bookmarkKeyWin(const std::string& p) {
+    std::string out = p;
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string bookmarkLeafWin(const std::string& p) {
+    if (p.size() <= 3) return p;
+    auto pos = p.find_last_of('\\');
+    if (pos == std::string::npos || pos + 1 >= p.size()) return p;
+    return p.substr(pos + 1);
+}
+
+std::vector<FileBookmark> loadFileBookmarks() {
+    std::vector<FileBookmark> out;
+    auto doc = tv::settings::read();
+    doc["fileBookmarks"].forEachArray([&](JsonVal item) {
+        if (!item.isObject()) return;
+        std::string path = normalizeWinBookmarkPath(item.str("path"));
+        if (path.empty()) return;
+        std::string name = item.str("name");
+        while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+        if (name.empty()) name = bookmarkLeafWin(path);
+        const std::string key = bookmarkKeyWin(path);
+        for (const auto& existing : out) {
+            if (bookmarkKeyWin(existing.path) == key) return;
+        }
+        if (out.size() < kMaxFileBookmarks) {
+            out.push_back(FileBookmark{std::move(name), std::move(path)});
+        }
+    });
+    return out;
+}
+
+bool saveFileBookmarks(const std::vector<FileBookmark>& list, std::string* err = nullptr) {
+    return tv::settings::update([&](MutJsonVal root) {
+        auto arr = root.addArr("fileBookmarks");
+        for (const auto& b : list) {
+            arr.pushObj().set("name", b.name).set("path", b.path);
+        }
+    }, err);
+}
+
+MutJsonDoc bookmarksToJson(const std::vector<FileBookmark>& list) {
+    auto doc = MutJsonDoc::object();
+    auto arr = doc.root().addArr("bookmarks");
+    for (const auto& b : list) {
+        arr.pushObj().set("name", b.name).set("path", b.path);
+    }
+    return doc;
+}
+
 bool parseFrameRate(JsonVal value, int& out, std::string* err = nullptr) {
     if (value.isInt()) {
         int64_t v = value.i64();
@@ -549,6 +632,66 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto doc = MutJsonDoc::object();
         doc.root().set("path", createdPath).set("name", createdName);
         reply(res, doc);
+    });
+    srv.Get("/api/files/bookmarks", [&](const Req&, Res& res){
+        reply(res, bookmarksToJson(loadFileBookmarks()));
+    });
+    srv.Post("/api/files/bookmarks", [&](const Req& r, Res& res){
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject() || !bodyDoc.root()["path"].isString()) {
+            return replyError(res, "Expected JSON body with folder path.", 400);
+        }
+        std::string path = normalizeWinBookmarkPath(bodyDoc.root().str("path"));
+        if (path.empty()) return replyError(res, "Invalid bookmark path.", 400);
+        std::string name = bodyDoc.root().str("name");
+        while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+        if (name.size() > 120) name.resize(120);
+        if (name.empty()) name = bookmarkLeafWin(path);
+
+        auto list = loadFileBookmarks();
+        const std::string key = bookmarkKeyWin(path);
+        bool updated = false;
+        for (auto& b : list) {
+            if (bookmarkKeyWin(b.path) == key) {
+                b.name = name;
+                b.path = path;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            if (list.size() >= kMaxFileBookmarks) {
+                return replyError(res, "Bookmark limit reached (max 32).", 400);
+            }
+            list.push_back(FileBookmark{std::move(name), std::move(path)});
+        }
+        std::string saveErr;
+        if (!saveFileBookmarks(list, &saveErr)) {
+            return replyError(res, saveErr.empty() ? "Could not save bookmarks." : saveErr, 500);
+        }
+        reply(res, bookmarksToJson(list));
+    });
+    srv.Delete("/api/files/bookmarks", [&](const Req& r, Res& res){
+        std::string rawPath = r.get_param_value("path");
+        if (rawPath.empty() && !r.body.empty()) {
+            auto bodyDoc = parseBody(r.body);
+            if (bodyDoc && bodyDoc.root().isObject() && bodyDoc.root()["path"].isString()) {
+                rawPath = bodyDoc.root().str("path");
+            }
+        }
+        std::string path = normalizeWinBookmarkPath(rawPath);
+        if (path.empty()) return replyError(res, "Expected bookmark path to remove.", 400);
+        auto list = loadFileBookmarks();
+        const std::string key = bookmarkKeyWin(path);
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const FileBookmark& b) {
+            return bookmarkKeyWin(b.path) == key;
+        }), list.end());
+        std::string saveErr;
+        if (!saveFileBookmarks(list, &saveErr)) {
+            return replyError(res, saveErr.empty() ? "Could not save bookmarks." : saveErr, 500);
+        }
+        reply(res, bookmarksToJson(list));
     });
     srv.Get("/api/files/download", [&](const Req& r, Res& res){
         auto token = r.get_param_value("token");

@@ -61,6 +61,8 @@ const ICON_FOLDER = ['M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.7l1.3 1.5h5A1.5 1.5 0 0 1 1
 const ICON_FILE = ['M4 2.25h5.25L12.5 5.5v8.25a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V3.25a1 1 0 0 1 1-1Z', 'M9.25 2.25V5.5h3.25'];
 const ICON_DOWNLOAD = ['M8 2.5v7.5', 'M5 7.5 8 10.5 11 7.5', 'M2.75 13h10.5'];
 const ICON_COPY = ['M5.5 5.5h7v8h-7z', 'M3.5 10.5h-1v-8h7v1'];
+const ICON_STAR = ['M8 1.9l1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3 5 9.17 2 6.25l4.15-.6z'];
+const BOOKMARKS_STORAGE_KEY = 'tailremote.fileBookmarks';
 
 function splitBreadcrumbs(fullPath, sep) {
   if (!fullPath) return [];
@@ -111,6 +113,7 @@ export function installFileBrowser({
   const breadcrumbsEl = modal.querySelector('#filesBreadcrumbs');
   const pathForm = modal.querySelector('#filesPathForm');
   const pathInput = modal.querySelector('#filesPathInput');
+  const bookmarkBtn = modal.querySelector('#filesBookmarkBtn');
   const editPathBtn = modal.querySelector('#filesEditPath');
   const refreshBtn = modal.querySelector('#filesRefresh');
   const hiddenToggle = modal.querySelector('#filesShowHidden');
@@ -144,6 +147,7 @@ export function installFileBrowser({
   let writable = false;
   let truncated = false;
   let roots = [];
+  let bookmarks = [];
   let entries = [];
   let selected = new Set();
   let showHidden = false;
@@ -198,19 +202,176 @@ export function installFileBrowser({
     return entries.filter((e) => e.name.toLowerCase().includes(q));
   }
 
+  function normalizePathKey(p) {
+    if (!p) return '';
+    let s = String(p).trim();
+    if (sep === '\\') {
+      s = s.replace(/\//g, '\\');
+      while (s.length > 3 && s.endsWith('\\')) s = s.slice(0, -1);
+      if (/^[A-Za-z]:$/.test(s)) s += '\\';
+      return s.toLowerCase();
+    }
+    while (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+    return s;
+  }
+
+  function loadCachedBookmarks() {
+    try {
+      const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((b) => b && typeof b.path === 'string' && b.path.trim());
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCachedBookmarks(list) {
+    try {
+      localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  function isBookmarked(targetPath) {
+    const key = normalizePathKey(targetPath);
+    if (!key) return false;
+    return bookmarks.some((b) => normalizePathKey(b.path) === key);
+  }
+
+  function updateNavBookmarkButton() {
+    if (!bookmarkBtn) return;
+    const saved = Boolean(currentPath) && isBookmarked(currentPath);
+    bookmarkBtn.disabled = !currentPath;
+    bookmarkBtn.setAttribute('aria-pressed', String(saved));
+    bookmarkBtn.title = saved ? 'Remove bookmark for this folder' : 'Bookmark this folder';
+    bookmarkBtn.setAttribute('aria-label', bookmarkBtn.title);
+  }
+
+  async function refreshBookmarks() {
+    if (bookmarks.length === 0) {
+      const cached = loadCachedBookmarks();
+      if (cached.length > 0) {
+        bookmarks = cached;
+        renderRoots();
+        updateNavBookmarkButton();
+      }
+    }
+    try {
+      const data = await api('/api/files/bookmarks');
+      if (Array.isArray(data?.bookmarks)) {
+        bookmarks = data.bookmarks;
+        saveCachedBookmarks(bookmarks);
+        renderRoots();
+        updateNavBookmarkButton();
+        if (entries.length > 0) renderEntries();
+      }
+    } catch {}
+  }
+
+  async function toggleBookmark(targetPath, preferredName = '') {
+    if (!targetPath) return;
+    const label = preferredName || leafOf(targetPath, sep);
+    const key = normalizePathKey(targetPath);
+    const removing = isBookmarked(targetPath);
+    try {
+      if (removing) {
+        const data = await api('/api/files/bookmarks', 'DELETE', { path: targetPath });
+        if (Array.isArray(data?.bookmarks)) bookmarks = data.bookmarks;
+        else bookmarks = bookmarks.filter((b) => normalizePathKey(b.path) !== key);
+        saveCachedBookmarks(bookmarks);
+        transfer.showToast(`Removed bookmark "${label}"`, 2000);
+      } else {
+        const data = await api('/api/files/bookmarks', 'POST', { path: targetPath, name: label });
+        if (Array.isArray(data?.bookmarks)) bookmarks = data.bookmarks;
+        else bookmarks = [...bookmarks.filter((b) => normalizePathKey(b.path) !== key), { name: label, path: targetPath }];
+        saveCachedBookmarks(bookmarks);
+        transfer.showToast(`Bookmarked "${label}"`, 2000);
+      }
+    } catch (err) {
+      if (err?.status === 404) {
+        // Fallback to per-origin localStorage on older hosts without /api/files/bookmarks.
+        if (removing) {
+          bookmarks = bookmarks.filter((b) => normalizePathKey(b.path) !== key);
+          transfer.showToast(`Removed bookmark "${label}"`, 2000);
+        } else {
+          bookmarks = [...bookmarks.filter((b) => normalizePathKey(b.path) !== key), { name: label, path: targetPath }];
+          transfer.showToast(`Bookmarked "${label}"`, 2000);
+        }
+        saveCachedBookmarks(bookmarks);
+      } else {
+        setStatus(err?.message || 'Could not update bookmark.', true);
+        return;
+      }
+    }
+    renderRoots();
+    updateNavBookmarkButton();
+    if (entries.length > 0) renderEntries();
+  }
+
+  function bookmarkDisplayLabel(bm, nameCounts) {
+    const base = bm.name || leafOf(bm.path, sep);
+    if ((nameCounts.get(base.toLowerCase()) || 0) <= 1) return base;
+    const parts = bm.path.split(sep === '\\' ? '\\' : '/').filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+    }
+    return bm.path;
+  }
+
   function renderRoots() {
     const frag = document.createDocumentFragment();
-    const curLower = sep === '\\' ? currentPath.toLowerCase() : currentPath;
+    const curKey = normalizePathKey(currentPath);
     for (const r of roots) {
       const btn = el('button', r.name, 'filesRootPill');
       btn.type = 'button';
-      const rLower = sep === '\\' ? r.path.toLowerCase() : r.path;
-      const active = curLower === rLower;
+      const active = curKey === normalizePathKey(r.path);
       btn.setAttribute('aria-pressed', String(active));
       btn.title = r.path;
       btn.onclick = () => { void loadDirectory(r.path); };
       frag.append(btn);
     }
+
+    if (bookmarks.length > 0) {
+      if (roots.length > 0) {
+        const divider = el('span', '', 'filesRootsDivider');
+        divider.setAttribute('aria-hidden', 'true');
+        frag.append(divider);
+      }
+      const nameCounts = new Map();
+      for (const bm of bookmarks) {
+        const base = (bm.name || leafOf(bm.path, sep)).toLowerCase();
+        nameCounts.set(base, (nameCounts.get(base) || 0) + 1);
+      }
+      for (const bm of bookmarks) {
+        const chip = el('span', '', 'filesBookmarkChip');
+        const active = curKey === normalizePathKey(bm.path);
+        chip.dataset.active = String(active);
+
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'filesBookmarkGo';
+        goBtn.title = bm.path;
+        goBtn.append(svgIcon(ICON_STAR, 12));
+        goBtn.append(el('span', bookmarkDisplayLabel(bm, nameCounts)));
+        goBtn.onclick = () => { void loadDirectory(bm.path); };
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'filesBookmarkRemove';
+        rmBtn.textContent = '×';
+        rmBtn.title = `Remove bookmark "${bm.name || leafOf(bm.path, sep)}"`;
+        rmBtn.setAttribute('aria-label', rmBtn.title);
+        rmBtn.onclick = (e) => {
+          e.stopPropagation();
+          void toggleBookmark(bm.path, bm.name);
+        };
+
+        chip.append(goBtn, rmBtn);
+        frag.append(chip);
+      }
+    }
+
     rootsEl.replaceChildren(frag);
   }
 
@@ -235,6 +396,7 @@ export function installFileBrowser({
     uploadFilesBtn.disabled = !writable || !currentPath;
     uploadFolderBtn.disabled = !writable || !currentPath;
     mkdirBtn.disabled = !writable || !currentPath;
+    updateNavBookmarkButton();
   }
 
   function renderEntries() {
@@ -285,6 +447,18 @@ export function installFileBrowser({
 
       const tdAct = document.createElement('td');
       tdAct.className = 'filesColActions';
+      if (entry.isDir) {
+        const saved = isBookmarked(entry.path);
+        const bmBtn = document.createElement('button');
+        bmBtn.type = 'button';
+        bmBtn.className = saved ? 'filesRowBtn is-bookmarked' : 'filesRowBtn';
+        bmBtn.title = saved ? `Remove bookmark "${entry.name}"` : `Bookmark folder "${entry.name}"`;
+        bmBtn.setAttribute('aria-label', bmBtn.title);
+        bmBtn.setAttribute('aria-pressed', String(saved));
+        bmBtn.append(svgIcon(ICON_STAR, 14));
+        bmBtn.onclick = () => { void toggleBookmark(entry.path, entry.name); };
+        tdAct.append(bmBtn);
+      }
       const dlBtn = document.createElement('button');
       dlBtn.type = 'button';
       dlBtn.className = 'filesRowBtn';
@@ -793,6 +967,7 @@ export function installFileBrowser({
     const hostName = getHost()?.name || 'Host';
     titleEl.textContent = `${hostName} · Files`;
     onOpenChange?.(true);
+    void refreshBookmarks();
     if (!currentPath) {
       void loadDirectory('');
     } else {
@@ -845,6 +1020,11 @@ export function installFileBrowser({
     showHidden = hiddenToggle.checked;
     void loadDirectory(currentPath);
   };
+  if (bookmarkBtn) {
+    bookmarkBtn.onclick = () => {
+      if (currentPath) void toggleBookmark(currentPath, leafOf(currentPath, sep));
+    };
+  }
   editPathBtn.onclick = () => {
     const showForm = pathForm.hidden;
     pathForm.hidden = !showForm;
