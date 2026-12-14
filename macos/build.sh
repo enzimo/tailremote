@@ -107,6 +107,9 @@ else
     if [[ -z "$identity" ]]; then
         identity=$(awk -F'"' '/"Apple Development:/ {print $2; exit}' <<< "$identities")
     fi
+    if [[ -z "$identity" ]]; then
+        identity=$(awk -F'"' '/"Enzimo Local Codesign"/ {print $2; exit}' <<< "$identities")
+    fi
     identity=${identity:--}
 fi
 sign_flags=(--force --sign "$identity")

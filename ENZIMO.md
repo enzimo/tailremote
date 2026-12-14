@@ -20,6 +20,8 @@ Our patchset is intentionally kept minimal so periodic upstream syncs stay clean
    - Clicking a file toggles row selection instead of auto-starting a download (downloads start only via the row Download button or Download selected).
    - Streams all downloads through the Transfer Queue with live progress/speed/ETA, instant cancellation (aborting the HTTP stream and cleaning up partial files), larger 256 KiB server I/O buffers (`TCP_NODELAY` + 1 MiB socket buffers on Windows, 2 MiB batched File System Access writes in the viewer), and an unthrottled transfer mode (`?fast=1` / `X-Unthrottled: 1`) so explicit File Browser transfers are not clamped to 512 KiB/s by the WebRTC congestion pacer during active remote sessions.
    - Supports per-machine saved folder bookmarks (`GET`/`POST`/`DELETE /api/files/bookmarks`, persisted in each host's `settings.json` with `localStorage` fallback) shown as quick-jump star pills right alongside system roots, with 1-click bookmarking from the path bar or any folder row.
+   - Enumerates installed Windows WSL distributions (`WSL: <distro>` → `\\wsl.localhost\<distro>\`) in the quick-roots bar (via the impersonated user's `Lxss` registry hive, skipping `docker-desktop*`), enables full read/write browsing, uploads, downloads (impersonated file handle open in service mode), mkdir, and clickable UNC breadcrumbs for `\\wsl.localhost\...` and `\\wsl$\...`.
+   - `macos/build.sh` automatically selects `"Enzimo Local Codesign"` when present in the macOS Keychain so rebuilds preserve a stable designated requirement and keep macOS TCC permissions intact.
 
 ## Periodic Upstream Sync & Audit
 

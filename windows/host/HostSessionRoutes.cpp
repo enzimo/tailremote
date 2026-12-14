@@ -37,8 +37,21 @@ std::string normalizeWinBookmarkPath(std::string raw) {
     for (char& c : raw) {
         if (c == '/') c = '\\';
     }
-    // Strip trailing backslashes except for drive roots like "C:\".
-    while (raw.size() > 3 && raw.back() == '\\') {
+    // Strip trailing backslashes except for drive roots ("C:\") or UNC share roots ("\\server\share\").
+    size_t minLen = 3;
+    if (raw.size() >= 2 && raw[0] == '\\' && raw[1] == '\\') {
+        size_t s1 = raw.find('\\', 2);
+        if (s1 != std::string::npos) {
+            size_t s2 = raw.find('\\', s1 + 1);
+            if (s2 == std::string::npos) {
+                raw.push_back('\\');
+                minLen = raw.size();
+            } else {
+                minLen = s2 + 1;
+            }
+        }
+    }
+    while (raw.size() > minLen && raw.back() == '\\') {
         raw.pop_back();
     }
     if (raw.size() == 2 && std::isalpha(static_cast<unsigned char>(raw[0])) && raw[1] == ':') {
@@ -57,9 +70,11 @@ std::string bookmarkKeyWin(const std::string& p) {
 
 std::string bookmarkLeafWin(const std::string& p) {
     if (p.size() <= 3) return p;
-    auto pos = p.find_last_of('\\');
-    if (pos == std::string::npos || pos + 1 >= p.size()) return p;
-    return p.substr(pos + 1);
+    std::string trimmed = p;
+    while (trimmed.size() > 3 && trimmed.back() == '\\') trimmed.pop_back();
+    auto pos = trimmed.find_last_of('\\');
+    if (pos == std::string::npos || pos + 1 >= trimmed.size()) return p;
+    return trimmed.substr(pos + 1);
 }
 
 std::vector<FileBookmark> loadFileBookmarks() {
@@ -695,13 +710,16 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
     });
     srv.Get("/api/files/download", [&](const Req& r, Res& res){
         auto token = r.get_param_value("token");
-        auto entry = token.empty() ? std::nullopt : transfer.lookupDownload(token);
-        if (!entry) return replyError(res, "File is no longer available.", 404);
+        Transfer::DownloadEntry entry;
+        HANDLE dlHandle = INVALID_HANDLE_VALUE;
+        if (token.empty() || !transfer.openDownloadHandle(token, entry, dlHandle)) {
+            return replyError(res, "File is no longer available.", 404);
+        }
         const bool paced = (r.get_param_value("fast") != "1");
-        if (!res.file(entry->path, "application/octet-stream", paced))
+        if (!res.fileHandle(dlHandle, "application/octet-stream", paced))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
-        for (unsigned char c : entry->name) {
+        for (unsigned char c : entry.name) {
             ascii.push_back((c >= 32 && c < 127 && c != '"' && c != '\\') ? static_cast<char>(c) : '_');
             if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
                 c == '-' || c == '_' || c == '.' || c == '~') {

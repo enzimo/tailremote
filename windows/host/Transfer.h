@@ -84,6 +84,7 @@ public:
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
     std::optional<DownloadEntry> lookupDownload(const std::string& token) const;
+    bool openDownloadHandle(const std::string& token, DownloadEntry& outEntry, HANDLE& outHandle) const;
     std::optional<std::string> pollClipboard();
 
 private:

@@ -67,6 +67,18 @@ const BOOKMARKS_STORAGE_KEY = 'tailremote.fileBookmarks';
 function splitBreadcrumbs(fullPath, sep) {
   if (!fullPath) return [];
   if (sep === '\\') {
+    const unc = fullPath.match(/^(\\\\[^\\]+\\[^\\]+)(?:\\(.*))?$/);
+    if (unc) {
+      const root = unc[1] + '\\';
+      const rest = (unc[2] || '').split('\\').filter(Boolean);
+      const out = [{ label: unc[1], path: root }];
+      let acc = root;
+      for (const seg of rest) {
+        acc = acc.endsWith('\\') ? acc + seg : acc + '\\' + seg;
+        out.push({ label: seg, path: acc });
+      }
+      return out;
+    }
     const m = fullPath.match(/^([A-Za-z]:\\)(.*)$/);
     if (m) {
       const root = m[1];
@@ -93,7 +105,11 @@ function splitBreadcrumbs(fullPath, sep) {
 
 function leafOf(path, sep) {
   if (!path) return 'folder';
-  const trimmed = path.length > 1 && path.endsWith(sep) ? path.slice(0, -1) : path;
+  let trimmed = path;
+  while (trimmed.length > 1 && trimmed.endsWith(sep)) {
+    if (sep === '\\' && /^[A-Za-z]:\\$/.test(trimmed)) break;
+    trimmed = trimmed.slice(0, -1);
+  }
   const idx = trimmed.lastIndexOf(sep);
   return idx >= 0 ? trimmed.slice(idx + 1) || path : trimmed;
 }
@@ -207,6 +223,12 @@ export function installFileBrowser({
     let s = String(p).trim();
     if (sep === '\\') {
       s = s.replace(/\//g, '\\');
+      const unc = s.match(/^(\\\\[^\\]+\\[^\\]+)(?:\\(.*))?$/);
+      if (unc) {
+        const root = unc[1] + '\\';
+        const rest = (unc[2] || '').replace(/\\+$/, '');
+        return (rest ? root + rest : root).toLowerCase();
+      }
       while (s.length > 3 && s.endsWith('\\')) s = s.slice(0, -1);
       if (/^[A-Za-z]:$/.test(s)) s += '\\';
       return s.toLowerCase();

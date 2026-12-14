@@ -732,15 +732,34 @@ bool hasWinParentTraversal(const std::wstring& path) {
 
 std::wstring lowercasePath(std::wstring s) {
     for (auto& ch : s) ch = static_cast<wchar_t>(std::towlower(ch));
-    while (s.size() > 3 && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
+    const size_t minLen = std::max<size_t>(3, fs::rootPath(s).size());
+    while (s.size() > minLen && (s.back() == L'\\' || s.back() == L'/')) s.pop_back();
     return s;
+}
+
+bool isWslUncPath(std::wstring_view raw) {
+    if (raw.size() < 8) return false;
+    if (!(fs::isSep(raw[0]) && fs::isSep(raw[1]))) return false;
+    size_t i = 2;
+    size_t hostStart = i;
+    while (i < raw.size() && !fs::isSep(raw[i])) ++i;
+    if (i >= raw.size()) return false;
+    std::wstring host(raw.substr(hostStart, i - hostStart));
+    for (auto& c : host) c = static_cast<wchar_t>(std::towlower(c));
+    if (host != L"wsl.localhost" && host != L"wsl$") return false;
+    ++i;
+    size_t shareStart = i;
+    while (i < raw.size() && !fs::isSep(raw[i])) ++i;
+    return i > shareStart;
 }
 
 bool canonicalizeRealDirectory(const std::wstring& raw, std::wstring& outCanonical) {
     if (raw.size() < 3) return false;
     const wchar_t drive = raw[0];
-    if (!((drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z')) || raw[1] != L':' ||
-        (raw[2] != L'\\' && raw[2] != L'/')) {
+    const bool isDrivePath =
+        ((drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z')) &&
+        raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/');
+    if (!isDrivePath && !isWslUncPath(raw)) {
         return false;
     }
     if (hasWinParentTraversal(raw)) return false;
@@ -769,8 +788,12 @@ bool canonicalizeRealDirectory(const std::wstring& raw, std::wstring& outCanonic
     if (len == 0 || len >= std::size(finalBuf)) return false;
 
     std::wstring canon(finalBuf, len);
-    if (canon.rfind(L"\\\\?\\", 0) == 0) canon.erase(0, 4);
-    while (canon.size() > 3 && canon.back() == L'\\') canon.pop_back();
+    if (canon.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        canon = L"\\\\" + canon.substr(8);
+    } else if (canon.rfind(L"\\\\?\\", 0) == 0) {
+        canon.erase(0, 4);
+    }
+    canon = fs::stripTrailingSeparators(canon);
     outCanonical = std::move(canon);
     return true;
 }
@@ -1083,6 +1106,65 @@ bool Transfer::listDirectory(const std::string& rawPath, bool showHidden, Browse
             }
         }
 
+        // Enumerate installed WSL distributions from the impersonated user's registry hive.
+        HKEY hkcu = nullptr;
+        if (RegOpenCurrentUser(KEY_READ, &hkcu) == ERROR_SUCCESS && hkcu) {
+            HKEY lxss = nullptr;
+            if (RegOpenKeyExW(hkcu, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &lxss) == ERROR_SUCCESS && lxss) {
+                std::wstring defaultGuid;
+                {
+                    wchar_t defBuf[128]{};
+                    DWORD defSz = sizeof(defBuf);
+                    DWORD type = 0;
+                    if (RegQueryValueExW(lxss, L"DefaultDistribution", nullptr, &type,
+                                         reinterpret_cast<LPBYTE>(defBuf), &defSz) == ERROR_SUCCESS &&
+                        type == REG_SZ && defSz >= sizeof(wchar_t)) {
+                        defaultGuid.assign(defBuf, wcsnlen(defBuf, defSz / sizeof(wchar_t)));
+                    }
+                }
+                struct WslRootItem {
+                    std::wstring name;
+                    bool isDefault;
+                };
+                std::vector<WslRootItem> wslDistros;
+                for (DWORD idx = 0; idx < 64; ++idx) {
+                    wchar_t subName[128]{};
+                    DWORD subLen = ARRAYSIZE(subName);
+                    if (RegEnumKeyExW(lxss, idx, subName, &subLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+                        break;
+                    }
+                    HKEY subKey = nullptr;
+                    if (RegOpenKeyExW(lxss, subName, 0, KEY_READ, &subKey) != ERROR_SUCCESS || !subKey) continue;
+                    wchar_t distBuf[256]{};
+                    DWORD distSz = sizeof(distBuf);
+                    DWORD type = 0;
+                    if (RegQueryValueExW(subKey, L"DistributionName", nullptr, &type,
+                                         reinterpret_cast<LPBYTE>(distBuf), &distSz) == ERROR_SUCCESS &&
+                        type == REG_SZ && distSz >= sizeof(wchar_t)) {
+                        std::wstring dist(distBuf, wcsnlen(distBuf, distSz / sizeof(wchar_t)));
+                        if (!dist.empty() &&
+                            _wcsicmp(dist.c_str(), L"docker-desktop") != 0 &&
+                            _wcsicmp(dist.c_str(), L"docker-desktop-data") != 0) {
+                            const bool isDef = !defaultGuid.empty() && _wcsicmp(subName, defaultGuid.c_str()) == 0;
+                            wslDistros.push_back(WslRootItem{std::move(dist), isDef});
+                        }
+                    }
+                    RegCloseKey(subKey);
+                }
+                RegCloseKey(lxss);
+                std::sort(wslDistros.begin(), wslDistros.end(), [](const WslRootItem& a, const WslRootItem& b) {
+                    if (a.isDefault != b.isDefault) return a.isDefault > b.isDefault;
+                    return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+                });
+                for (const auto& w : wslDistros) {
+                    std::string utf8Name = wideToUtf8(w.name);
+                    std::string wslPath = "\\\\wsl.localhost\\" + utf8Name + "\\";
+                    out.roots.push_back(BrowseRoot{"WSL: " + utf8Name, std::move(wslPath), "wsl"});
+                }
+            }
+            RegCloseKey(hkcu);
+        }
+
         std::wstring targetWide;
         if (rawPath.empty()) {
             if (!homeDir.empty()) {
@@ -1285,6 +1367,43 @@ std::optional<Transfer::DownloadEntry> Transfer::lookupDownload(const std::strin
         }
     }
     return std::nullopt;
+}
+
+bool Transfer::openDownloadHandle(const std::string& token, DownloadEntry& outEntry, HANDLE& outHandle) const {
+    outHandle = INVALID_HANDLE_VALUE;
+    DownloadEntry found;
+    {
+        std::lock_guard lock(mutex_);
+        bool matched = false;
+        for (const auto& [key, entry] : downloads_) {
+            if (key == token) {
+                found = entry;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) return false;
+    }
+
+    SessionUserImpersonation impersonate(/*requireInService=*/false);
+    if (!impersonate.ok) return false;
+    HANDLE h = CreateFileW(
+        found.path.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        CloseHandle(h);
+        return false;
+    }
+    outEntry = std::move(found);
+    outHandle = h;
+    return true;
 }
 
 std::optional<std::string> Transfer::pollClipboard() {
