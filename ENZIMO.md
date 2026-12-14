@@ -6,9 +6,10 @@ This repository (`enzimo/tailremote`) is Enzimo's maintained fork of [`LewisOrto
 
 Our patchset is intentionally kept minimal so periodic upstream syncs stay clean:
 
-1. **Default Chromium browser preference on macOS (`macos/Sources/TailRemote/App.swift`)**:
-   - Adds Helium (`net.imput.helium`) to `chromiumAppModeBundleIDs` (for both `--app=` frameless windows and `focusExistingViewerWindow`).
-   - Checks the macOS default browser against `chromiumAppModeBundleIDs` **before** falling back to Google Chrome.
+1. **Default Chromium & Helium browser support across all OSes**:
+   - **macOS (`macos/Sources/TailRemote/App.swift`)**: Adds Helium (`net.imput.helium`) and Vivaldi (`com.vivaldi.Vivaldi`) to `chromiumAppModeBundleIDs`, prefers the system default Chromium browser first, and prefers Helium before Chrome when falling back.
+   - **Windows (`windows/panel/PanelActions.cpp`)**: Checks the system default HTTPS browser (`AssocQueryStringW`) first for Chromium `--app=` mode (covering Helium at `imput\Helium\Application\chrome.exe`, `helium.exe`, Chrome, Edge, Brave, Vivaldi) instead of unconditionally overriding with Google Chrome; falls back to installed Helium then Chrome when the default browser is non-Chromium.
+   - **Linux (`linux/src/tr_panel_wayland.c`)**: Checks the user's default browser (`$BROWSER` / `xdg-settings get default-web-browser`) first when Chromium-based (including `helium-browser`/`helium`), and adds Helium, Edge, and Vivaldi to the Chromium fallback list.
 2. **Upstream self-updater disabled by default (`macos/Sources/TailRemote/Updater.swift`, `windows/host/Updater.cpp`)**:
    - Prevents installed hosts from automatically polling `https://updates.tailremote.com/latest.json` or replacing Enzimo-built binaries with unvetted upstream releases (and avoids upstream macOS symlink updater issue #27).
    - Windows `checkForUpdates` retains `manifestUrlOverride` support for unit tests.

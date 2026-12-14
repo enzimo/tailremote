@@ -344,18 +344,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     nonisolated static let preferredChromeBundleIDs: [String] = [
+        "net.imput.helium",
         "com.google.Chrome",
         "com.google.Chrome.beta",
         "com.google.Chrome.canary"
     ]
 
     nonisolated static let chromiumAppModeBundleIDs: [String] = [
+        "net.imput.helium",
         "com.google.Chrome",
         "com.google.Chrome.beta",
         "com.google.Chrome.canary",
         "com.microsoft.edgemac",
         "com.brave.Browser",
-        "net.imput.helium"
+        "com.vivaldi.Vivaldi"
     ]
 
     nonisolated static func resolveViewerAppModeTarget(

@@ -51,6 +51,31 @@ bool focusExistingPeerWindow(const std::wstring &peerName) {
     SetForegroundWindow(ctx.found);
     return true;
 }
+std::wstring findInstalledHelium() {
+    const KNOWNFOLDERID kFolders[] = {
+        FOLDERID_ProgramFiles,
+        FOLDERID_ProgramFilesX86,
+        FOLDERID_LocalAppData,
+    };
+    const wchar_t *kRelPaths[] = {
+        L"imput\\Helium\\Application\\chrome.exe",
+        L"imput\\Helium\\Application\\helium.exe",
+    };
+    for (const auto &folderId : kFolders) {
+        PWSTR folder = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(folderId, 0, nullptr, &folder)) && folder) {
+            std::wstring base(folder);
+            CoTaskMemFree(folder);
+            for (const wchar_t *rel : kRelPaths) {
+                auto candidate = tv::fs::join(base, rel);
+                if (tv::fs::exists(candidate))
+                    return candidate;
+            }
+        }
+    }
+    return {};
+}
+
 std::wstring findInstalledChrome() {
     static constexpr wchar_t kAppPaths[] =
         L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe";
@@ -324,15 +349,13 @@ void showPeers(std::optional<std::vector<Peer>> &result, bool complete) {
 }
 
 bool openUrl(const std::wstring &url, bool appMode) {
-    if (appMode) {
-        if (auto chrome = findInstalledChrome(); !chrome.empty()) {
-            const std::wstring arg = L"--app=" + url;
-            if ((INT_PTR)ShellExecuteW(window, L"open", chrome.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
-                return true;
-        }
-    }
+    // 1. Check the system default HTTPS browser first; prefer it whenever it is Chromium-based
+    //    (covers Helium at imput\Helium\Application\chrome.exe, Chrome, Edge, Brave, Vivaldi)
+    //    or when opening normal non-appMode links.
     wchar_t browser[MAX_PATH]{};
     DWORD len = ARRAYSIZE(browser);
+    std::wstring defaultBrowser;
+    bool defaultIsChromium = false;
     if (SUCCEEDED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, L"https", nullptr, browser, &len)) &&
         len > 0 && tv::fs::exists(browser)) {
         auto fname = tv::fs::filename(browser);
@@ -340,11 +363,33 @@ bool openUrl(const std::wstring &url, bool appMode) {
             ch = towlower(ch);
         if (fname.size() > 4 && fname.compare(fname.size() - 4, 4, L".exe") == 0 &&
             fname != L"openwith.exe" && fname != L"launchwinapp.exe" && fname != L"rundll32.exe") {
-            const bool isChromium = (fname == L"msedge.exe" || fname == L"chrome.exe" || fname == L"brave.exe");
-            const std::wstring arg = (appMode && isChromium) ? (L"--app=" + url) : (L"\"" + url + L"\"");
-            if ((INT_PTR)ShellExecuteW(window, L"open", browser, arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
-                return true;
+            defaultBrowser = browser;
+            defaultIsChromium = (fname == L"msedge.exe" || fname == L"chrome.exe" ||
+                                 fname == L"helium.exe" || fname == L"brave.exe" ||
+                                 fname == L"vivaldi.exe");
+            if (!appMode || defaultIsChromium) {
+                const std::wstring arg = (appMode && defaultIsChromium) ? (L"--app=" + url) : (L"\"" + url + L"\"");
+                if ((INT_PTR)ShellExecuteW(window, L"open", defaultBrowser.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
+                    return true;
+            }
         }
+    }
+    // 2. For appMode with a non-Chromium default browser, fall back to Helium then Chrome.
+    if (appMode) {
+        const std::wstring fallbacks[] = {findInstalledHelium(), findInstalledChrome()};
+        for (const auto &candidate : fallbacks) {
+            if (!candidate.empty()) {
+                const std::wstring arg = L"--app=" + url;
+                if ((INT_PTR)ShellExecuteW(window, L"open", candidate.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
+                    return true;
+            }
+        }
+    }
+    // 3. Final fallback: open in the non-Chromium default browser or default URL handler.
+    if (!defaultBrowser.empty()) {
+        const std::wstring arg = L"\"" + url + L"\"";
+        if ((INT_PTR)ShellExecuteW(window, L"open", defaultBrowser.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
+            return true;
     }
     return (INT_PTR)ShellExecuteW(window, nullptr, url.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
 }

@@ -696,6 +696,92 @@ static void spawn_detached_env(char *const argv[], bool unset_display) {
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
 }
 
+static void read_default_web_browser(char *out, size_t out_cap) {
+    if (!out || out_cap == 0) return;
+    out[0] = '\0';
+
+    const char *env_browser = getenv("BROWSER");
+    if (env_browser && env_browser[0]) {
+        const char *colon = strchr(env_browser, ':');
+        size_t len = colon ? (size_t)(colon - env_browser) : strlen(env_browser);
+        if (len >= out_cap) len = out_cap - 1;
+        memcpy(out, env_browser, len);
+        out[len] = '\0';
+        return;
+    }
+
+    if (!find_in_path("xdg-settings")) return;
+    int pfd[2];
+    if (pipe(pfd) != 0) return;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        (void)dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[1]);
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) {
+            (void)dup2(dn, STDIN_FILENO);
+            (void)dup2(dn, STDERR_FILENO);
+            if (dn > 2) close(dn);
+        }
+        char *argv[] = { "xdg-settings", "get", "default-web-browser", NULL };
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t total = 0;
+    while (total + 1 < out_cap) {
+        ssize_t n = read(pfd[0], out + total, out_cap - 1 - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        total += (size_t)n;
+    }
+    close(pfd[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    out[total] = '\0';
+    while (total > 0 && (out[total - 1] == '\n' || out[total - 1] == '\r' || out[total - 1] == ' ' || out[total - 1] == '\t')) {
+        out[--total] = '\0';
+    }
+}
+
+static const char *resolve_default_chromium_browser(void) {
+    char raw[256];
+    read_default_web_browser(raw, sizeof(raw));
+    if (!raw[0]) return NULL;
+    for (char *p = raw; *p; ++p) {
+        *p = (char)tolower((unsigned char)*p);
+    }
+    static const struct {
+        const char *needle;
+        const char *exes[2];
+    } kMap[] = {
+        { "helium",   { "helium-browser", "helium" } },
+        { "chrome",   { "google-chrome-stable", "google-chrome" } },
+        { "chromium", { "chromium", "chromium-browser" } },
+        { "brave",    { "brave", "brave-browser" } },
+        { "edge",     { "microsoft-edge-stable", "microsoft-edge" } },
+        { "vivaldi",  { "vivaldi-stable", "vivaldi" } },
+    };
+    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
+        if (!strstr(raw, kMap[i].needle)) continue;
+        for (size_t j = 0; j < 2; ++j) {
+            if (kMap[i].exes[j] && find_in_path(kMap[i].exes[j])) {
+                return kMap[i].exes[j];
+            }
+        }
+    }
+    return NULL;
+}
+
 static void launch_peer_url(const char *url) {
     if (!is_valid_http_url(url)) return;
     char url_buf[300];
@@ -707,14 +793,30 @@ static void launch_peer_url(const char *url) {
         return;
     }
 
+    char app_arg[320];
+    snprintf(app_arg, sizeof(app_arg), "--app=%s", url_buf);
+
+    const char *default_chromium = resolve_default_chromium_browser();
+    if (default_chromium) {
+        char *argv[] = { (char *)default_chromium, app_arg, NULL };
+        spawn_detached_env(argv, false);
+        return;
+    }
+
     static const char *const kBrowsers[] = {
+        "helium-browser",
+        "helium",
         "google-chrome-stable",
         "google-chrome",
         "chromium",
+        "chromium-browser",
         "brave",
+        "brave-browser",
+        "microsoft-edge-stable",
+        "microsoft-edge",
+        "vivaldi-stable",
+        "vivaldi",
     };
-    char app_arg[320];
-    snprintf(app_arg, sizeof(app_arg), "--app=%s", url_buf);
     for (size_t i = 0; i < sizeof(kBrowsers) / sizeof(kBrowsers[0]); ++i) {
         if (find_in_path(kBrowsers[i])) {
             char *argv[] = { (char *)kBrowsers[i], app_arg, NULL };
