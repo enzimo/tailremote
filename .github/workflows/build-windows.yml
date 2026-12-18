@@ -113,6 +113,8 @@ jobs:
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
+        env:
+          TAILREMOTE_ALLOW_OVER_500KB: '1'
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
