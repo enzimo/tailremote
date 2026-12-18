@@ -123,7 +123,7 @@ tailremote stop                                            # Stop host (Linux: s
 
 # Windows (x64, Visual Studio 2022 Build Tools + Windows 10/11 SDK + Python 3)
 $env:TAILREMOTE_ALLOW_OVER_500KB = '1'
-.\windows\release.ps1 -Architecture x64 -Version 2.0.0
+.\windows\release.ps1 -Architecture x64 -Version 2.2.0
 
 # Linux (Arch / Wayland, CMake + Ninja + Wayland + PipeWire)
 ./tailrtc/scripts/build_mbedtls_min.sh

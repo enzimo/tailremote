@@ -7,7 +7,7 @@
 #include "wol/tr_wol.h"
 
 #ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#define TAILREMOTE_VERSION "2.2.0"
 #endif
 
 typedef enum {

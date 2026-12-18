@@ -68,8 +68,8 @@ Requires Visual Studio 2022 C++ Build Tools (with bundled CMake), Windows 10/11 
 
 ```powershell
 $env:TAILREMOTE_ALLOW_OVER_500KB = '1'
-.\windows\release.ps1 -Architecture x64 -Version 2.0.0
-# Produces dist\TailRemote-2.0.0-windows-x64-setup.exe
+.\windows\release.ps1 -Architecture x64 -Version 2.2.0
+# Produces dist\TailRemote-2.2.0-windows-x64-setup.exe
 # Install elevated with Remote Unlock:
-# .\dist\TailRemote-2.0.0-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART --remote-unlock
+# .\dist\TailRemote-2.2.0-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART --remote-unlock
 ```
