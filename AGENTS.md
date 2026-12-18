@@ -122,6 +122,7 @@ For each change, define a verification plan that matches that strategy. Generate
 ### Core invariants
 - Record hard behavioral, data, API, security, and operational constraints that changes must preserve.
 - Use `logging`, not `print`, for runtime output.
+- **No telemetry or upstream phone-home**: Never port telemetry, analytics, crash reporting, usage tracking, update-check phone-home, remote asset/CDN beacons, or any other feature that collects or transmits user or device information when syncing or porting from upstream (`LewisOrton/tailremote`). Audit every incoming upstream commit, PR, and dependency change for data collection or outbound network calls before merging, and strip or decline them. See `ENZIMO.md` for the fork audit checklist.
 
 ### Architecture and boundaries
 - Record major subsystems, external integrations, ownership boundaries, and places where coupling is intentional.
