@@ -85,12 +85,18 @@ jobs:
 
       - name: Build and package macOS arm64
         run: |
-          ./macos/release.sh
-          mkdir -p release-out
-          NUM="${{ needs.meta.outputs.numeric_version }}"
+          ./tailrtc/scripts/build_mbedtls_min.sh
+          TAILREMOTE_UI_TEST=0 ./macos/build.sh
+          mkdir -p release-out macos/dist/.dmg-staging
           VER="${{ needs.meta.outputs.version }}"
-          cp "macos/dist/TailRemote-${NUM}-arm64.dmg" "release-out/TailRemote-${VER}-macos-arm64.dmg"
-          cp "macos/dist/TailRemote-${NUM}-arm64.zip" "release-out/TailRemote-${VER}-macos-arm64.zip"
+          APP="macos/.build/TailRemote.app"
+          DMG="release-out/TailRemote-${VER}-macos-arm64.dmg"
+          ZIP="release-out/TailRemote-${VER}-macos-arm64.zip"
+          cp -R "$APP" macos/dist/.dmg-staging/TailRemote.app
+          ln -s /Applications macos/dist/.dmg-staging/Applications
+          hdiutil create -volname "TailRemote" -srcfolder macos/dist/.dmg-staging -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$DMG" >/dev/null
+          rm -rf macos/dist/.dmg-staging
+          ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
           ls -lh release-out/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -159,16 +165,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire wl-clipboard \
-            curl bzip2 tar zstd python esbuild nodejs
-
-      - name: Cache Mbed TLS (Linux x86_64)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: tailrtc/.deps/mbedtls-min
-          key: mbedtls-linux-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h') }}
-
-      - name: Build minimal Mbed TLS
-        run: ./tailrtc/scripts/build_mbedtls_min.sh
+            curl openssl bzip2 tar zstd python esbuild nodejs
 
       - name: Build Arch package and portable Linux tarball
         env:
@@ -242,7 +239,7 @@ jobs:
           Built from source from [`enzimo/tailremote`](https://github.com/enzimo/tailremote) with Enzimo's security and usability patchset:
 
           - **Default Chromium & Helium browser support** across macOS, Windows, and Linux (prefers system default Chromium browser including Helium before Chrome).
-          - **Zero telemetry / zero upstream phone-home**: automatic self-updater (`updates.tailremote.com`) and upstream driver manifest/mirror lookups disabled across macOS and Windows.
+          - **Zero telemetry / zero upstream phone-home**: automatic self-updater (`updates.tailremote.com`), Windows VirtualDisplay upstream manifest/mirror lookups (`updates.tailremote.com` / `dl.tailremote.com`), Linux update checks (`updates.tailremote.com`), and remote web i18n CDN fetches (`dl.tailremote.com/i18n`) are disabled by default across macOS, Windows, Linux, and the web viewer.
           - **Remote File Browser & fast bidirectional copy**:
             - Browse remote directories, quick roots, drives, and **Windows WSL distributions** (`WSL: <distro>` with full read/write upload, download, mkdir, and clickable UNC breadcrumbs).
             - **Per-machine saved folder bookmarks** persisted in host `settings.json`.
